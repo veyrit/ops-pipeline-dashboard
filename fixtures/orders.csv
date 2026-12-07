@@ -1,0 +1,4 @@
+order_id,sku,quantity,unit_cents
+O-001,SKU-A,2,1000
+O-002,SKU-B,2,800
+O-003,SKU-C,1,600

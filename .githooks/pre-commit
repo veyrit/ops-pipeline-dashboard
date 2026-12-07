@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+python3 .githooks/check-index.py
+exec gitleaks git --pre-commit --staged --redact=100 --verbose --no-color --no-banner .

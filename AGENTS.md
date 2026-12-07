@@ -1,0 +1,53 @@
+# Operations pipeline and dashboard
+
+CPython 3.13 and the SQLite standard library are the runtime. Package metadata
+starts at 1.0.0. The release gate determines when this version may be tagged.
+Use the MIT notice in LICENSE. Commit with the public veyrit noreply identity.
+
+## Invariants
+
+- Use synthetic, explicitly labeled fixtures. Treat files as data. Limit each
+  feed to 4 MiB. Validate the entire CSV and JSON batch. Both relations commit
+  together. Replays are idempotent. A changed payload under an existing key
+  fails the batch. Preserve observed order values and catalog values separately.
+- An order row represents one order with one SKU. All values are USD cents.
+  Quantity is positive. A zero price is valid. A missing catalog key produces
+  an alert and a null expected price. Gross is quantity times observed unit
+  cents, summed across all accepted orders including alerted orders.
+- Use a dedicated, local warehouse path. Its -journal, -wal and -shm names
+  belong to SQLite. Keep feeds and unrelated files outside that namespace.
+- The read path opens an existing database in read-only mode and enables
+  query_only. Use fixed queries and a single read transaction. Local serving
+  binds only to 127.0.0.1. Snapshot output, HTML, SVG and JSON must work offline.
+- Exercise CLI, DOM, chart and negative cases with independent expectations.
+  Pair each material change with isolated, assertion-specific mutations and
+  clean controls. Keep tests and gates runnable without a hosted service.
+- Never stage wheels, credentials, personal data, reviewer output or recordings.
+  Rebuild the pure Python wheel. Retain local evidence under .git/flagship3-step*.
+  Never send wheel data to a text reviewer. Packetize the full text diff without
+  omissions, require explicit coverage and hold on a finding or changed tree.
+
+## Operator loop
+
+Use one downloadable Python harness per slice. Set GIT_PAGER=cat. Bound Codex
+to a specific task on synthetic inputs. Run the deterministic gates, then
+give agy an isolated, static read-only review. Commit through the active
+Gitleaks hook. In a new checkout with Gitleaks on PATH run
+`git config --local core.hooksPath .githooks`. See README.md for test commands.
+A passing local receipt binds the actual evidence to its commit. Hosted CI,
+Lenovo and release observations must each have their own evidence.
+
+## Release requirements
+
+Compare the *same release candidate commit* across openSUSE Tumbleweed on Huawei and
+a clean Debian 13 clone on Lenovo. Compare wheel bytes, static output and
+workload results. Capture per-machine timings separately. Use a temporary
+profile for demo terminal/browser windows. Keep the raw OBS MP4 at 45–60 s
+and below 100 MB. The FFmpeg walkthrough verifier uses
+`-fps_mode passthrough`. Leave installed Konsole, KWin and Firefox settings alone.
+
+Use synthetic assets and an architecture SVG generated from source. Verify the
+claims against measured runs. After the approved release, verify the tag and
+download every asset anonymously, recording digests. Use commit-tree and
+update-ref to add the final STATE.md on local closeout/flagship3-v1.0.0.
+Verify local main, public main and v1.0.0 still identify exactly one commit.
