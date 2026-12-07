@@ -164,3 +164,53 @@ succeeds, so inspect the event lines for earlier failures. A changed feed
 under a committed batch ID, including a whitespace-only change, is a conflict.
 A new publication with a new ID still has to satisfy each feed's existing
 record-level replay and conflict rules.
+
+## Measure the four-feed pipeline
+
+From the repository root, this command generates a deterministic synthetic
+workload, checks its expected results and prints one JSON measurement record:
+
+```sh
+python3.13 -I -B scripts/benchmark.py --blocks 1000 --repeats 3
+```
+
+Each block contains 100 orders. At the checkpoint size, the feeds contain:
+
+| Feed | Records |
+| --- | ---: |
+| Orders | 100,000 |
+| Catalog prices | 2,900 |
+| Dated inventory observations | 4,900 |
+| Returns | 3,200 |
+| **Total** | **111,000** |
+
+The benchmark generates all four sources locally. It includes regular sales,
+missing and mismatched prices, older stock observations, missing stock, and
+both recognized and unresolved returns. The full workload produces 700 alert
+records across the seven dashboard alert types. CSV headers and the manifest
+are excluded from the row count. The reference calculation for these inputs
+gives 119,101,200 cents in gross order value, 1,998,700 cents in recognized
+returns and 117,102,500 cents in net order value.
+
+Each trial starts with a fresh warehouse. A separate CLI process runs each
+phase in order. The first imports the batch and commits its receipt. The
+second replays the same batch. The third reads the report. The fourth exports
+the HTML, SVG and JSON snapshot to a new directory. The timer includes process
+startup, work performed by the command, and command output. Fixture generation
+and the benchmark's independent result checks take place outside those timers.
+The operating system manages its normal file cache throughout.
+
+The JSON contains file sizes and hashes, warehouse counts, reconciliation
+results, snapshot hashes, interpreter and OS details, raw wall-clock samples
+in nanoseconds and the median for each phase. Where available, the environment
+also records the CPU model and the number of logical CPUs in the process
+affinity mask. A correctness mismatch fails
+the command. Timing values describe this run on this machine. To reproduce a
+result elsewhere, compare the workload and result sections at the same commit
+and block count, then inspect the timing samples for that host. Supported
+sizes are 1–1,000 blocks and 1–5 trials. For a quick check use
+`--blocks 1 --repeats 1`.
+
+The Step 6 checkpoint runs the 1,000-block workload three times. Its final
+output prints the path to the local JSON benchmark log and the four medians
+in milliseconds.

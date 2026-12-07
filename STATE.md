@@ -16,8 +16,13 @@ with parent `69daadf378888c95b87434d06cd56627ea8923f8`. The operator
 reported 77 tests, 44 mutation kills and the Huawei batch runner checkpoint
 PASS. The runner commits the four feeds and an immutable receipt together.
 
-The Step 5 candidate adds offline alert filters and expandable evidence
-to the HTML dashboard for both saved snapshots and local read-only serving.
+Huawei Step 5 completed at `010379b2f41b593081061a10649d5e04904f7057`
+with parent `7cc099e471ebb0d915d518ff6cb35c263c1365ca`. The operator
+reported 84 tests, 52 mutation kills and the interactive dashboard checkpoint
+PASS. Both the saved and served HTML support alert filtering and drill-down.
+
+The Step 6 candidate adds tests for rejected feeds and a benchmark that
+compares each measured run with independently calculated results.
 
 ## Verified
 
@@ -31,8 +36,12 @@ the incremental bundle, the parent commit and the Step 3 wheel digest before
 changing the checkout. The reported Step 4 receipt is
 `.git/flagship3-step4/69daadf378888c95b87434d06cd56627ea8923f8/receipt.json`.
 Step 5 checks the parent commit, its tree, the Step 4 receipt, its bound logs
-and the wheel digest. The Step 5 Huawei checkpoint is established by a passing
-run and the matching `.git/flagship3-step5/<step4-commit>/receipt.json`.
+and the wheel digest. The operator reported the Step 5 receipt at
+`.git/flagship3-step5/7cc099e471ebb0d915d518ff6cb35c263c1365ca/receipt.json`.
+Step 6 verifies that evidence before it stages the changes. A passing Step 6
+records its observations in `.git/flagship3-step6/<step5-commit>/receipt.json`.
+The receipt identifies the attempt containing `benchmark.log`, which holds
+the input and output hashes, environment and individual timing samples.
 Batch receipts in SQLite describe ingestions. Git step receipts describe
 engineering checkpoints.
 Hosted Actions, the Lenovo run and release publication have separate gates.
@@ -64,9 +73,9 @@ until the underlying discrepancy is resolved outside this slice.
 
 ## Exact next atomic step
 
-After Step 5 passes on Huawei, exercise malformed and conflicting synthetic
-feeds, then measure a reproducible synthetic workload. Record the fixture
-size, environment and observed results alongside the benchmark method.
+After Step 6 passes on Huawei, prepare the release wheel, case-study README,
+source-generated architecture SVG and dashboard visuals. Use measured
+Huawei data from the accepted receipt and identify the workload and host.
 The planned 12 steps are:
 
 1. Orders + prices → SQLite → reconciliation → local dashboard checkpoint.

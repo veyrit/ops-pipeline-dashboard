@@ -122,3 +122,22 @@ the existing HTML export so file and loopback viewing work offline with
 JavaScript disabled. Keep the query, route, CSP and package boundaries intact.
 Exercise the control-to-row mapping, accessible disclosure names, derived
 evidence, empty results, and identical static and live output on fixed data.
+
+## Workload evidence
+
+Generate the four synthetic feeds and their manifest from a bounded block
+count in a temporary directory. Keep each feed within the existing 4 MiB
+limit. Count logical feed records separately from CSV headers and the
+manifest. Calculate expected facts and alerts independently of the application.
+
+For each measurement use a fresh warehouse and time the ordinary CLI commands
+for first ingestion, identical replay, report and static export. Record each
+trial and the per-phase median, input sizes and hashes, output digests,
+Python/SQLite versions and host environment. Compare deterministic data at
+the same commit across machines. Interpret timings in the context of each
+machine and workload. Keep generated feeds, databases, timing logs and
+per-machine checkpoint receipts out of Git.
+
+Exercise malformed source bytes, correctly hashed invalid input, immutable-ID
+conflicts and corrected retries through the normal CLI. Check warehouse facts
+and receipts on failure. Preserve valid business anomalies as report evidence.

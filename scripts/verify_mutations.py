@@ -46,6 +46,15 @@ def explorer(label, before, after, test, witness):
     return Mutation(label, "ops_pipeline/dashboard.py", before, after, "test_explorer.ExplorerTest." + test, witness)
 
 
+def bench(label, source, before, after, test, witness):
+    return Mutation(label, "scripts/" + source + ".py", before, after, "test_benchmark.BenchmarkTest." + test, witness)
+
+
+def malformed(label, before, after, witness):
+    return Mutation(label, "ops_pipeline/core.py", before, after,
+                    "test_feed_failures.FeedFailureTest.test_correctly_hashed_bad_records_on_first_creation", witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -189,6 +198,32 @@ MUTATIONS = [
              "test_rows_link_to_native_record_specific_details", "DRILL_EVIDENCE"),
     explorer("remove source context from duplicate record disclosure names", 'aria-label="{summary} — {ALERT_LABELS[code]}"',
              'aria-label="{summary}"', "test_rows_link_to_native_record_specific_details", "DISCLOSURE_NAME"),
+    malformed("allow repeated required headers", "if len(header) != len(fields) or set(header) != set(fields):",
+              "if set(header) != set(fields):", "EXTRA_HEADER_ALIAS"),
+    malformed("silently keep last duplicate JSON member", "json.loads(_text(raw), object_pairs_hook=_object)",
+              "json.loads(_text(raw))", "DUPLICATE_PRICE_MEMBER"),
+    malformed("ignore bad UTF-8 in a hash-matched feed", 'return data.decode("utf-8-sig")',
+              'return data.decode("utf-8-sig", errors="ignore")', "HASHED_UTF8"),
+    malformed("accept incomplete CSV quotes", 'io.StringIO(_text(raw), newline=""), strict=True',
+              'io.StringIO(_text(raw), newline=""), strict=False', "TRUNCATED_CSV"),
+    bench("skip the second exceptional synthetic block", "workload", "is_exception = index % 10 == 0",
+          "is_exception = index % 11 == 0", "test_source_bytes_and_record_counts_at_second_special_block", "WORKLOAD_COUNTS"),
+    bench("omit the exceptional one-cent sale mismatch", "workload", "200 + index + int(is_exception)",
+          "200 + index", "test_source_bytes_and_record_counts_at_second_special_block", "SPECIAL_BLOCK"),
+    bench("accept matching CLI and JSON file with wrong financial values", "benchmark",
+          'data["report.json"] == report_bytes == canonical(expected)', 'data["report.json"] == report_bytes',
+          "test_benchmark_rejects_coherent_wrong_json", "CHECK_REPORT_VALUES"),
+    bench("accept chart widths unrelated to counts", "benchmark", "actual_width == expected_width",
+          "actual_width is not None", "test_benchmark_rejects_chart_geometry_changed_in_both_copies", "VERIFY_SCALED_WIDTH"),
+    bench("skip matching human-visible cards and cells", "benchmark", "    verify_page(page, expected, counts)\n",
+          "    pass\n", "test_benchmark_rejects_wrong_visible_card_or_exception", "CHECK_DASHBOARD_VALUES"),
+    bench("compare no deterministic output across repetitions", "benchmark", "result is None or result == current",
+          "True", "test_measured_medians_and_between_trial_drift", "IDENTICAL_TRIAL_OUTPUT"),
+    bench("publish the minimum sample as median", "benchmark", "statistics.median(row[phase] for row in times)",
+          "min(row[phase] for row in times)", "test_measured_medians_and_between_trial_drift", "MEDIAN_FROM_RAW"),
+    bench("label initial ingestion time as replay", "benchmark", 'for phase in ("run_batch", "replay"):',
+          'for phase in ("replay", "run_batch"):', "test_clock_brackets_command_and_preserves_phase_assignment",
+          "PHASE_ASSIGNMENT"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous
@@ -243,6 +278,10 @@ def main():
             for directory in ("ops_pipeline", "fixtures", "tests"):
                 shutil.copytree(ROOT / directory, copy / directory,
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            if mutation.test.startswith("test_benchmark."):
+                (copy / "scripts").mkdir()
+                for name in ("benchmark.py", "workload.py"):
+                    shutil.copyfile(ROOT / "scripts" / name, copy / "scripts" / name)
             source = copy / mutation.file
             original = source.read_bytes()
             old, new = mutation.before.encode(), mutation.after.encode()
