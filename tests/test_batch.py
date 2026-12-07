@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from threading import Barrier
 import unittest
 from unittest.mock import patch
@@ -247,13 +248,17 @@ class BatchTest(unittest.TestCase):
 
     def schedule(self, ticks, interval=1, wake=None):
         out = io.StringIO()
-        with redirect_stdout(out), patch.object(runner.time, "sleep", side_effect=wake) as sleep:
+        with redirect_stdout(out), patch.object(runner, "time") as clock:
+            clock.sleep.side_effect = wake
             code = runner.schedule(self.db, self.folder, ticks, interval)
-        return code, [json.loads(line) for line in out.getvalue().splitlines()], sleep.call_args_list
+        return code, [json.loads(line) for line in out.getvalue().splitlines()], clock.sleep.call_args_list
 
     def test_schedule_reads_every_tick_and_waits_only_between(self):
+        system_sleep = time.sleep
+
         def republish(seconds):
             self.assertEqual(seconds, 3)
+            self.assertIs(time.sleep, system_sleep, "SCHEDULER_CLOCK_ISOLATION")
             self.assertEqual(core.batch_receipt(self.db, FIRST), self.receipt())
             self.publish(SECOND, self.later())
         code, lines, waits = self.schedule(2, interval=3, wake=republish)
