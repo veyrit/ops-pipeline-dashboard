@@ -1,4 +1,4 @@
-"""Ingest immutable operational facts and reconcile prices and dated inventory."""
+"""Ingest immutable operational facts and reconcile prices, dated inventory and returns."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import sys
 import tempfile
 from contextlib import closing, contextmanager
 from datetime import date
+from itertools import groupby
 from pathlib import Path
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
@@ -39,7 +40,16 @@ INVENTORY_DDL = """CREATE TABLE inventory (
     reorder_point INTEGER NOT NULL CHECK(reorder_point >= 0),
     PRIMARY KEY(sku, as_of)
 ) STRICT, WITHOUT ROWID"""
-SCHEMAS = {1: TABLES, 2: {**TABLES, "inventory": INVENTORY_DDL}}
+RETURNS_DDL = """CREATE TABLE returns (
+    return_id TEXT PRIMARY KEY, order_id TEXT NOT NULL,
+    quantity INTEGER NOT NULL CHECK(quantity > 0)
+) STRICT, WITHOUT ROWID"""
+SCHEMAS = {
+    1: TABLES,
+    2: {**TABLES, "inventory": INVENTORY_DDL},
+    3: {**TABLES, "returns": RETURNS_DDL},
+    4: {**TABLES, "inventory": INVENTORY_DDL, "returns": RETURNS_DDL},
+}
 
 
 class InputError(ValueError):
@@ -107,6 +117,12 @@ def _inventory(path):
         key = (_id(item["sku"]), stamp)
         yield (key, _integer(item["on_hand"], csv_field=True),
                _integer(item["reorder_point"], csv_field=True))
+
+
+def _returns(path):
+    for item in _csv_records(path, "returns", ("return_id", "order_id", "quantity")):
+        yield (_id(item["return_id"]), _id(item["order_id"]),
+               _integer(item["quantity"], 1, csv_field=True))
 
 
 def _object(pairs):
@@ -193,11 +209,12 @@ def _identify(path):
         raise InputError("expected a rollback-journal operations warehouse")
 
 
-def ingest(db, orders, prices, inventory=None) -> dict:
+def ingest(db, orders, prices, inventory=None, returns=None) -> dict:
     """Commit every supplied feed in one transaction or roll back the whole batch."""
     try:
         order_rows = _unique(_orders(orders))
         inventory_rows = None if inventory is None else _unique(_inventory(inventory))
+        return_rows = None if returns is None else _unique(_returns(returns))
     except csv.Error as exc:
         raise InputError("invalid feed CSV") from exc
     try:
@@ -209,7 +226,7 @@ def ingest(db, orders, prices, inventory=None) -> dict:
     db = Path(db).absolute()
     if db.is_symlink() or db.name.endswith(("-journal", "-wal", "-shm")):
         raise InputError("choose a database file distinct from links and SQLite sidecars")
-    feeds = [Path(path).stat() for path in (orders, prices, inventory) if path is not None]
+    feeds = [Path(path).stat() for path in (orders, prices, inventory, returns) if path is not None]
     if db.exists() and any(os.path.samestat(db.stat(), feed) for feed in feeds):
         raise InputError("a feed collides with the database")
     _guard_sidecars(db, feeds)
@@ -217,7 +234,7 @@ def ingest(db, orders, prices, inventory=None) -> dict:
         with tempfile.TemporaryDirectory(prefix=".ops-create-", dir=db.parent) as tmp:
             fresh = Path(tmp) / "warehouse"
             fresh.touch(mode=0o600)
-            result = _write(fresh, order_rows, price_rows, inventory_rows, initialize=True)
+            result = _write(fresh, order_rows, price_rows, inventory_rows, return_rows, initialize=True)
             try:
                 os.link(fresh, db)
             except FileExistsError:
@@ -227,18 +244,25 @@ def ingest(db, orders, prices, inventory=None) -> dict:
     if not db.is_file():
         raise InputError("expected a regular warehouse file")
     _identify(db)
-    return _write(db, order_rows, price_rows, inventory_rows)
+    return _write(db, order_rows, price_rows, inventory_rows, return_rows)
 
 
-def _write(db, order_rows, price_rows, inventory_rows, *, initialize=False):
+def _write(db, order_rows, price_rows, inventory_rows, return_rows, *, initialize=False):
     uri = db.as_uri() + "?mode=rw"
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as conn, conn:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("BEGIN IMMEDIATE")
         version = _schema(conn, initialize=initialize)
-        if version == 1 and inventory_rows is not None:
+        # Versions encode the enabled relations: 1 + inventory (1) + returns (2).
+        target = version
+        if inventory_rows is not None and "inventory" not in SCHEMAS[version]:
             conn.execute(INVENTORY_DDL)
-            conn.execute("PRAGMA user_version=2")
+            target += 1
+        if return_rows is not None and "returns" not in SCHEMAS[version]:
+            conn.execute(RETURNS_DDL)
+            target += 2
+        if target != version:
+            conn.execute(f"PRAGMA user_version={target}")
         _merge(conn, price_rows, "SELECT unit_cents FROM prices WHERE sku=?",
                "INSERT INTO prices VALUES (?, ?)")
         _merge(conn, order_rows, "SELECT sku,quantity,unit_cents FROM orders WHERE order_id=?",
@@ -250,13 +274,17 @@ def _write(db, order_rows, price_rows, inventory_rows, *, initialize=False):
                    "SELECT on_hand,reorder_point FROM inventory WHERE sku=? AND as_of=?",
                    "INSERT INTO inventory VALUES (?, ?, ?, ?)")
             counts["inventory_snapshots"] = conn.execute("SELECT count(*) FROM inventory").fetchone()[0]
+        if return_rows is not None:
+            _merge(conn, return_rows, "SELECT order_id,quantity FROM returns WHERE return_id=?",
+                   "INSERT INTO returns VALUES (?, ?, ?)")
+            counts["returns"] = conn.execute("SELECT count(*) FROM returns").fetchone()[0]
         return counts
 
 
 def _read_action(action, table, column, db_name, source):
     if action == sqlite3.SQLITE_SELECT:
         return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_READ and db_name == "main" and table in SCHEMAS[2] and source is None:
+    if action == sqlite3.SQLITE_READ and db_name == "main" and table in SCHEMAS[4] and source is None:
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
@@ -319,6 +347,36 @@ def _inventory_report(conn):
             "alerts": alerts}
 
 
+def _returns_report(conn, units, gross):
+    query = """
+        SELECT r.order_id, o.quantity, o.unit_cents, r.quantity
+        FROM returns AS r LEFT JOIN orders AS o ON o.order_id = r.order_id
+        ORDER BY r.order_id, r.return_id
+    """
+    recognized_units = recognized_cents = 0
+    alerts = []
+    # Use Python integers for the entire group. A sum of valid SQLite integers
+    # can exceed SQLite's integer range even when the order itself is valid.
+    groups = groupby(conn.execute(query), key=lambda row: row[:3])
+    for (order_id, ordered, observed), events in groups:
+        returned = sum(row[3] for row in events)
+        if ordered is None:
+            code = "RETURN_ORDER_MISSING"
+        elif returned > ordered:
+            code = "RETURN_EXCEEDS_ORDER"
+        else:
+            recognized_units += returned
+            recognized_cents += returned * observed
+            continue
+        alerts.append({"order_id": order_id, "code": code,
+                       "returned_units": returned, "ordered_units": ordered})
+    return {"kpis": {"recognized_return_units": recognized_units,
+                     "recognized_return_cents": recognized_cents,
+                     "net_units": units - recognized_units,
+                     "net_cents": gross - recognized_cents,
+                     "exception_orders": len(alerts)}, "alerts": alerts}
+
+
 def report(db) -> dict:
     """Reconcile every order against the available reference SKU at read time."""
     query = """
@@ -339,6 +397,8 @@ def report(db) -> dict:
                                "observed_cents": observed, "expected_cents": expected})
         report = {"kpis": {"orders": orders, "units": units, "gross_cents": gross,
                            "anomalies": len(alerts)}, "alerts": alerts}
-        if version == 2:
+        if "inventory" in SCHEMAS[version]:
             report["inventory"] = _inventory_report(conn)
+        if "returns" in SCHEMAS[version]:
+            report["returns"] = _returns_report(conn, units, gross)
         return report

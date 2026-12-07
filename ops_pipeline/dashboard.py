@@ -24,6 +24,14 @@ STOCK_METRICS = (
 )
 STOCK_CODES = (("OUT_OF_STOCK", "Out of stock"), ("LOW_STOCK", "Low stock"),
                ("MISSING_INVENTORY", "Missing inventory"))
+RETURN_METRICS = (
+    ("recognized_return_units", "Recognized return units"),
+    ("recognized_return_cents", "Recognized returns at order price (USD cents)"),
+    ("net_units", "Ordered units less recognized returns"),
+    ("net_cents", "Order value less recognized returns (USD cents)"),
+    ("exception_orders", "Orders with return exceptions"),
+)
+RETURN_CODES = (("RETURN_EXCEEDS_ORDER", "Exceeds order"), ("RETURN_ORDER_MISSING", "Order missing"))
 FILES = {"index.html": "text/html", "chart.svg": "image/svg+xml", "report.json": "application/json"}
 CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 CSS = """
@@ -61,25 +69,36 @@ def _bars(codes, counts, scale):
     return "".join(bars)
 
 
-def chart(alerts, inventory=None):
+def chart(alerts, inventory=None, returns=None):
     orders = _counts(alerts, CODES)
-    if inventory is None:
+    if inventory is None and returns is None:
         height = 84
         title = "Orders by reconciliation alert"
         body = _bars(CODES, orders, max(1, *orders.values()))
     else:
-        stock = _counts(inventory["alerts"], STOCK_CODES)
-        scale = max(1, *orders.values(), *stock.values())
-        height = 256
-        title = "Orders by price alert and SKUs by inventory alert"
-        body = (
-            '<text x="8" y="20" font-weight="bold">Orders with a price alert</text>'
-            '<g data-series="orders" transform="translate(0 20)">'
-            + _bars(CODES, orders, scale) + '</g>'
-            '<text x="8" y="126" font-weight="bold">SKUs with an inventory alert</text>'
-            '<g data-series="inventory" transform="translate(0 126)">'
-            + _bars(STOCK_CODES, stock, scale) + '</g>'
-        )
+        groups = [("orders", "Orders with a price alert", CODES, orders)]
+        titles = ["Orders by price alert"]
+        if inventory is not None:
+            groups.append(("inventory", "SKUs with an inventory alert", STOCK_CODES,
+                           _counts(inventory["alerts"], STOCK_CODES)))
+            titles.append("SKUs by inventory alert")
+        if returns is not None:
+            groups.append(("returns", "Orders with a return exception", RETURN_CODES,
+                           _counts(returns["alerts"], RETURN_CODES)))
+            titles.append("orders by return exception")
+        scale = max(1, max(max(counts.values()) for _, _, _, counts in groups))
+        title = " and ".join(titles)
+        y = 20
+        sections = []
+        for series, heading, codes, counts in groups:
+            sections.append(
+                f'<text x="8" y="{y}" font-weight="bold">{heading}</text>'
+                f'<g data-series="{series}" transform="translate(0 {y})">'
+                + _bars(codes, counts, scale) + '</g>'
+            )
+            height = y + 36 * len(codes) + 22
+            y = height + 12
+        body = "".join(sections)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 {height}" '
         'role="img" aria-labelledby="chart-title"><title id="chart-title">'
@@ -121,14 +140,31 @@ def inventory_section(inventory):
     )
 
 
+def returns_section(returns):
+    cards = metric_cards(returns["kpis"], RETURN_METRICS)
+    fields = ("order_id", "code", "returned_units", "ordered_units")
+    rows = alert_rows(returns["alerts"], fields, "No return exceptions.")
+    return (
+        '<section id="returns"><h2>Returns</h2><dl>' + cards + '</dl><table>'
+        '<caption>Return exceptions excluded from recognized totals</caption>'
+        '<thead><tr><th>Order</th><th>Exception</th><th>Returned units</th>'
+        '<th>Ordered units</th></tr></thead><tbody>' + rows + '</tbody></table></section>'
+    )
+
+
 def render(report):
     cards = metric_cards(report["kpis"], METRICS)
     rows = alert_rows(report["alerts"], ("order_id", "code", "observed_cents", "expected_cents"),
                       "No reconciliation alerts.")
     inventory = report.get("inventory")
-    svg = chart(report["alerts"], inventory)
+    returns = report.get("returns")
+    svg = chart(report["alerts"], inventory, returns)
     heading = "Price reconciliation" if inventory is None else "Price and inventory alerts"
     stock = "" if inventory is None else inventory_section(inventory)
+    returns_html = ""
+    if returns is not None:
+        heading = "Price and return alerts" if inventory is None else "Price, inventory and return alerts"
+        returns_html = returns_section(returns)
     page = (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8" />'
         '<meta name="viewport" content="width=device-width,initial-scale=1" />'
@@ -139,7 +175,7 @@ def render(report):
         '</section><section><h2>Flagged orders</h2><table>'
         '<caption>Recorded and catalog unit prices in USD cents</caption>'
         '<thead><tr><th>Order</th><th>Alert</th><th>Recorded</th><th>Catalog</th></tr></thead>'
-        '<tbody>' + rows + '</tbody></table></section>' + stock + '</main></body></html>\n'
+        '<tbody>' + rows + '</tbody></table></section>' + stock + returns_html + '</main></body></html>\n'
     )
     raw = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
     return {"index.html": page.encode(), "chart.svg": (svg + "\n").encode(), "report.json": raw.encode()}

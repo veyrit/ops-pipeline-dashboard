@@ -34,6 +34,10 @@ def inventory(label, before, after, test, witness):
                     "test_inventory.InventoryTest." + test, witness)
 
 
+def returns(label, before, after, test, witness):
+    return Mutation(label, "ops_pipeline/core.py", before, after, "test_returns.ReturnsTest." + test, witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -79,8 +83,8 @@ MUTATIONS = [
     inventory("retain partially applied inventory batch", "_merge(conn, inventory_rows,",
               "conn.commit()\n            _merge(conn, inventory_rows,", "test_conflicting_existing_inventory_rolls_back_all_feeds",
               "ATOMIC_THREE_FEEDS"),
-    inventory("retain failed schema migration", 'conn.execute("PRAGMA user_version=2")',
-              'conn.execute("PRAGMA user_version=2")\n            conn.commit()', "test_failed_migration_rolls_back_ddl_and_facts", "V1_MIGRATION_ATOMIC"),
+    inventory("retain failed schema migration", 'conn.execute(f"PRAGMA user_version={target}")',
+              'conn.execute(f"PRAGMA user_version={target}")\n            conn.commit()', "test_failed_migration_rolls_back_ddl_and_facts", "V1_MIGRATION_ATOMIC"),
     inventory("coerce absent stock to zero", "SELECT DISTINCT o.sku, NULL, NULL, NULL",
               "SELECT DISTINCT o.sku, NULL, 0, 0", "test_missing_stock_is_unknown", "MISSING_EVIDENCE"),
     inventory("use binary float for stock totals", "units += on_hand", "units += int(float(on_hand))",
@@ -101,6 +105,41 @@ MUTATIONS = [
              'shown = "Unavailable" if value is None else html.escape(str(value))',
              'shown = "Unavailable" if not value else html.escape(str(value))',
              "test_stock_dashboard.StockDashboardTest.test_inventory_snapshot", "INVENTORY_DOM_EVIDENCE"),
+    returns("discard unlinked return events", "LEFT JOIN orders AS o ON o.order_id = r.order_id",
+            "INNER JOIN orders AS o ON o.order_id = r.order_id",
+            "test_missing_order_can_arrive_later", "ORPHAN_GROUP"),
+    returns("test each group by largest event", "returned = sum(row[3] for row in events)",
+            "returned = max(row[3] for row in events)", "test_excess_revokes_prior_recognition", "GROUP_ALL_OR_NONE"),
+    returns("flag exact full return as excessive", "elif returned > ordered:", "elif returned >= ordered:",
+            "test_group_inclusive_order_quantity_and_observed_price", "MATCHED_GROUP"),
+    returns("recognize a partial credit on excess", "elif returned > ordered:",
+            "elif returned > ordered:\n            recognized_units += ordered\n            recognized_cents += ordered * observed",
+            "test_excess_revokes_prior_recognition", "GROUP_ALL_OR_NONE"),
+    returns("credit catalog price instead of observed price",
+            "SELECT r.order_id, o.quantity, o.unit_cents, r.quantity\n"
+            "        FROM returns AS r LEFT JOIN orders AS o ON o.order_id = r.order_id",
+            "SELECT r.order_id, o.quantity, p.unit_cents, r.quantity\n"
+            "        FROM returns AS r LEFT JOIN orders AS o ON o.order_id = r.order_id\n"
+            "        LEFT JOIN prices AS p ON o.sku = p.sku",
+            "test_group_inclusive_order_quantity_and_observed_price", "MATCHED_GROUP"),
+    returns("round large return values through float", "recognized_cents += returned * observed",
+            "recognized_cents += int(float(returned * observed))",
+            "test_large_values_and_zero_price", "RETURN_EXACT"),
+    returns("add recognized cents to net sales", '"net_cents": gross - recognized_cents',
+            '"net_cents": gross + recognized_cents', "test_cli_replay_and_exact_fixture", "RETURN_ORACLE"),
+    returns("silently accept changed return IDs", "elif existing != values:",
+            'elif existing != values and "FROM returns " not in select:',
+            "test_existing_return_conflict_rolls_back_four_feeds", "RETURN_IMMUTABLE"),
+    returns("commit the other feeds before returns", "_merge(conn, return_rows,",
+            "conn.commit()\n            _merge(conn, return_rows,",
+            "test_existing_return_conflict_rolls_back_four_feeds", "FOUR_FEED_ROLLBACK"),
+    returns("persist returns schema before validating facts", "conn.execute(RETURNS_DDL)",
+            "conn.execute(RETURNS_DDL)\n            conn.commit()",
+            "test_conflict_rolls_back_v2_upgrade", "RETURN_DDL_ROLLBACK"),
+    Mutation("hide a return exception in the rendered table", "ops_pipeline/dashboard.py",
+             'alert_rows(returns["alerts"], fields, "No return exceptions.")',
+             'alert_rows(returns["alerts"][:1], fields, "No return exceptions.")',
+             "test_returns_dashboard.ReturnsDashboardTest.test_returns_snapshot", "RETURN_DOM_EVIDENCE"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous

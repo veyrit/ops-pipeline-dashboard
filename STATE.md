@@ -2,20 +2,22 @@
 
 ## Completed
 
-The operator reported the Huawei Step 1 PASS. Its local receipt binds the root
-commit to the orders/pricing checkpoint. The Step 2 harness verifies that
-receipt and the exact root tree before accepting a parent. The Step 2 candidate
-adds daily inventory, three inventory exception codes and offline dashboard
-coverage while retaining the two-feed interfaces.
+Huawei Step 2 R2 completed at `a40543af2a8ab469d7e068b0b10299f48cf533fd`
+with parent `960588dbf1fc44781a312c25fa275b62bd4f0ac3`. The operator
+transcript records 44 tests, 24 mutation kills, a three-packet CLEAR covering
+11 changed paths, and completion of the commit-hook and history gates.
+The Step 3 candidate adds a fourth synthetic feed, immutable return records,
+per-order reconciliation, and net units and value in offline reports.
 
 ## Verified
 
-For the Huawei Step 1 evidence use .git/flagship3-step1/receipt.json.
-For a completed Huawei Step 2 use .git/flagship3-step2/<root-commit>/receipt.json.
-The Step 2 receipt identifies the actual parent, child, staged tree, regression
-and mutation counts, wheel digest and reviewed packets. A candidate checkout
-on its own establishes none of those run results. Hosted Actions, the Lenovo
-clean-room check and release publication have their own later gates.
+The Step 2 receipt lives under `.git/flagship3-step2/<root-commit>/receipt.json`.
+Before changing the checkout, the Step 3 harness checks the actual Step 2
+commit, tree, prepared and final receipts, gate logs and wheel identity.
+A completed Step 3 run writes `.git/flagship3-step3/<step2-commit>/receipt.json`
+with the observed parent, child, tests, mutations, wheel digest and reviewed
+packets. Hosted Actions, the Lenovo run and release publication have separate
+gates.
 
 ### Step 2 first review
 
@@ -35,13 +37,18 @@ locations, reservation quantities or intraday corrections. The latest available
 date per SKU determines stock status. Missing dates or quantities fail input
 validation. An ordered SKU absent from all inventory snapshots has unknown
 stock. The supported SQLite file format uses the default rollback journal.
-Externally converted WAL files require separate handling. Gross order value includes flagged orders and excludes returns.
+Externally converted WAL files require separate handling. Gross order value
+includes flagged orders. Net value deducts only reconciled return quantities
+at the original order price. Returns contain quantities. Cash refunds, tax,
+restocking fees, inventory restocking and bank settlement are outside this
+model. A cumulative over-return withholds the complete group for that order
+until the underlying discrepancy is resolved outside this slice.
 
 ## Exact next atomic step
 
-After the Step 2 Huawei checkpoint passes, add returns as the fourth feed.
-Reconcile return quantities to orders and verify net units and net value
-through the CLI and dashboard. The planned 12 steps are:
+After Step 3 passes on Huawei, add a bounded local ETL runner for all four
+feeds, with scheduled runs, atomic batch receipts and verified retry behavior.
+The planned 12 steps are:
 
 1. Orders + prices → SQLite → reconciliation → local dashboard checkpoint.
 2. Inventory ingestion and stock exceptions.
@@ -56,5 +63,5 @@ through the CLI and dashboard. The planned 12 steps are:
 11. Claims audit, release tag and anonymous asset-download verification.
 12. Local closeout ref, SHA equality check and one-page specialist briefing.
 
-Public static snapshots have an explicit data vintage. The local HTTP service
-reads live committed data on request. Treat hosted refresh as a separate gate.
+The local HTTP service reads live committed data on request. A future public
+snapshot must identify its data vintage. Hosted refresh has a separate gate.

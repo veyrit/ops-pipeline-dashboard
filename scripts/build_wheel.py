@@ -39,6 +39,16 @@ EXPECTED_INVENTORY = {
         {"sku": "SKU-C", "as_of": None, "code": "MISSING_INVENTORY", "on_hand": None, "reorder_point": None},
     ],
 }
+EXPECTED_RETURNS = {
+    "kpis": {
+        "recognized_return_units": 3, "recognized_return_cents": 2600,
+        "net_units": 2, "net_cents": 1600, "exception_orders": 2,
+    },
+    "alerts": [
+        {"order_id": "O-003", "code": "RETURN_EXCEEDS_ORDER", "returned_units": 2, "ordered_units": 1},
+        {"order_id": "O-404", "code": "RETURN_ORDER_MISSING", "returned_units": 1, "ordered_units": None},
+    ],
+}
 
 
 def require(condition, message):
@@ -138,6 +148,27 @@ def installed_snapshot(run, cli, db, dest, expected):
     return files
 
 
+def check_rendered_section(files, name, expected):
+    html = ET.fromstring(files["index.html"])
+    section = html.find(f".//section[@id='{name}']")
+    require(section is not None, f"Installed HTML lacks {name}.")
+    cards = section.findall(".//dd[@data-kpi]")
+    expected_cards = [(key, str(value)) for key, value in expected["kpis"].items()]
+    require([(n.get("data-kpi"), n.text) for n in cards] == expected_cards, f"Installed {name} figures differ.")
+    rows = [{cell.get("data-field"): cell.text for cell in row.findall("td")} for row in section.findall(".//tbody/tr")]
+    expected_rows = [{key: "Unavailable" if value is None else str(value) for key, value in row.items()}
+                     for row in expected["alerts"]]
+    require(rows == expected_rows, f"Installed {name} table differs.")
+    svg = ET.fromstring(files["chart.svg"])
+    bars = svg.findall(f".//{{*}}g[@data-series='{name}']/{{*}}g")
+    counts = {}
+    for row in expected["alerts"]:
+        code = row["code"]
+        counts[code] = counts.get(code, 0) + 1
+    require([(g.get("data-code"), g.get("data-count")) for g in bars] ==
+            [(code, str(count)) for code, count in counts.items()], f"Installed {name} chart differs.")
+
+
 def verify():
     """Compare independent source builds, then install and exercise the wheel outside both trees."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON")) and k != "VIRTUAL_ENV"}
@@ -181,7 +212,8 @@ def verify():
         cli = envdir / "bin/ops-pipeline"
         db = work / "installed.sqlite"
         fixtures = ROOT / "fixtures"
-        ingest = [cli, "ingest", "--db", db, "--orders", fixtures / "orders.csv", "--prices", fixtures / "prices.json"]
+        base_feeds = ["--orders", fixtures / "orders.csv", "--prices", fixtures / "prices.json"]
+        ingest = [cli, "ingest", "--db", db, *base_feeds]
         for _ in range(2):
             result = run(*ingest)
             require(json.loads(result) == {"orders": 3, "prices": 2}, "Installed ingestion or replay differs.")
@@ -196,14 +228,27 @@ def verify():
             inventory_snapshots.append(installed_snapshot(run, cli, db, work / dest,
                                                           {**EXPECTED, "inventory": EXPECTED_INVENTORY}))
         require(inventory_snapshots[0] == inventory_snapshots[1], "Replayed inventory produced different snapshot bytes.")
-        page = ET.fromstring(inventory_snapshots[0]["index.html"])
-        cards = page.findall(".//section[@id='inventory']//dd[@data-kpi]")
-        require({n.get("data-kpi"): n.text for n in cards} == {k: str(v) for k, v in EXPECTED_INVENTORY["kpis"].items()},
-                "Installed HTML inventory figures differ.")
-        svg = ET.fromstring(inventory_snapshots[0]["chart.svg"])
-        bars = svg.findall(".//{*}g[@data-series='inventory']/{*}g")
-        require([(g.get("data-code"), g.get("data-count")) for g in bars] ==
-                [(a["code"], "1") for a in EXPECTED_INVENTORY["alerts"]], "Installed inventory chart differs.")
+        check_rendered_section(inventory_snapshots[0], "inventory", EXPECTED_INVENTORY)
+
+        returns = ["--returns", fixtures / "returns.csv"]
+        combined = {**EXPECTED, "inventory": EXPECTED_INVENTORY, "returns": EXPECTED_RETURNS}
+        all_snapshots = []
+        for dest in ("with-returns", "returns-replay"):
+            result = run(*ingest, *returns)
+            require(json.loads(result) == {"orders": 3, "prices": 2, "returns": 5}, "Installed returns counts differ.")
+            require(schema_version(db) == 4, "Returns on an inventory warehouse did not produce version 4.")
+            all_snapshots.append(installed_snapshot(run, cli, db, work / dest, combined))
+        require(all_snapshots[0] == all_snapshots[1], "Replayed returns produced different snapshot bytes.")
+        check_rendered_section(all_snapshots[0], "returns", EXPECTED_RETURNS)
+        check_rendered_section(all_snapshots[0], "inventory", EXPECTED_INVENTORY)
+
+        fresh = work / "all-feeds.sqlite"
+        result = run(cli, "ingest", "--db", fresh, *base_feeds, "--inventory", fixtures / "inventory.csv", *returns)
+        require(json.loads(result) == {"orders": 3, "prices": 2, "inventory_snapshots": 4, "returns": 5},
+                "Combined installed ingestion differs.")
+        require(schema_version(fresh) == 4, "Fresh four-feed warehouse has the wrong version.")
+        require(installed_snapshot(run, cli, fresh, work / "fresh-all", combined) == all_snapshots[0],
+                "Fresh and migrated warehouses produced different snapshot bytes.")
         sha = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
         print(f"Verified {WHEEL}  sha256={sha}")
 

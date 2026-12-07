@@ -7,10 +7,10 @@ Use the MIT notice in LICENSE. Commit with the public veyrit noreply identity.
 ## Invariants
 
 - Use synthetic, explicitly labeled fixtures. Treat files as data. Limit each
-  feed to 4 MiB. Validate the entire CSV and JSON batch. Both relations commit
-  together. Replays are idempotent. A changed payload under an existing key
+  feed to 4 MiB. Validate the entire CSV and JSON batch. All supplied feeds
+  commit in one transaction. Replays are idempotent. A changed payload under an existing key
   fails the batch. Preserve observed order values and catalog values separately.
-- An order row represents one order with one SKU. All values are USD cents.
+- An order row represents one order with one SKU. Monetary values are integer USD cents.
   Quantity is positive. A zero price is valid. A missing catalog key produces
   an alert and a null expected price. Gross is quantity times observed unit
   cents, summed across all accepted orders including alerted orders.
@@ -73,3 +73,21 @@ process so its close cannot disturb a SQLite connection in the caller.
 Reject either WAL sidecar before entering SQLite. A possible rollback journal
 belongs to SQLite recovery. Keep its contents intact. External file
 replacement or journal-mode maintenance requires the pipeline to be idle.
+
+## Returns contract
+
+Store synthetic return_id, order_id and strictly positive quantity. A repeat
+ID must carry identical facts. Enable the optional returns relation inside
+the same write transaction as every supplied feed. Existing orders/prices
+and orders/prices/inventory warehouses keep their report shape until returns
+are enabled. Adding inventory to a returns-enabled warehouse preserves its
+returns and enables the inventory section.
+
+Group all return records by order ID. An unknown order gets RETURN_ORDER_MISSING
+with a null ordered quantity. A cumulative return quantity above the ordered
+quantity gets RETURN_EXCEEDS_ORDER. Withhold the whole unresolved group from
+recognized units and value. Recognized value uses the observed order unit price
+in integer cents. Compute net units and net cents from gross less recognized
+returns in a single read snapshot. Exact equality recognizes a full return.
+Keep physical inventory, price exceptions and cash settlement separate from
+recognized returns.

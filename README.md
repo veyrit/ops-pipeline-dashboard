@@ -1,8 +1,9 @@
 # Operations pipeline and dashboard
 
-Reconcile observed order prices against a catalog. The two synthetic feeds
-enter SQLite in a single transaction. Query order counts, units, gross in
-USD cents and exceptions through a local dashboard or a reproducible snapshot.
+Reconcile order prices, inventory counts and returns across four synthetic
+feeds. Each ingestion commits the supplied feeds together. Query gross and
+net order value, stock exceptions and unresolved returns through a local
+dashboard or an offline snapshot.
 
 Use CPython 3.13 with SQLite and the standard venv/pip components. The runtime
 and offline tests use the standard library. From the root of this repository:
@@ -64,3 +65,35 @@ has no inventory observation. SKU-D is exactly at its reorder point and
 has no exception. The dashboard displays missing quantities as unavailable.
 Gross order value remains $42.00. Inventory snapshots record physical counts.
 Ingesting an order never decrements a reported count.
+
+## Returns and net order value
+
+Supply the optional returns CSV to reconcile quantities by order. Inventory
+and returns can be enabled together or independently. From the repository root:
+
+```sh
+.venv/bin/python -B -m ops_pipeline ingest --db data/ops.sqlite --orders fixtures/orders.csv --prices fixtures/prices.json --inventory fixtures/inventory.csv --returns fixtures/returns.csv
+.venv/bin/python -B -m ops_pipeline report --db data/ops.sqlite
+.venv/bin/python -B -m ops_pipeline snapshot --db data/ops.sqlite --out data/returns-snapshot
+```
+
+A return has a unique return ID, an order ID and a positive integer quantity.
+An exact replay contributes just once. A conflicting row under an existing
+return ID rejects the entire ingestion. An unknown order or an excessive
+cumulative quantity keeps the return facts available for inspection. The
+report withholds all return units for that order from the deduction. If a
+missing order arrives later, the next report reconciles it against the stored
+facts. A later over-return can also withdraw earlier recognition.
+
+| Order | Return evidence | Units deducted | Value deducted |
+| --- | --- | ---: | ---: |
+| O-001 | One unit returned from a two-unit order | 1 | $10.00 |
+| O-002 | Two separate one-unit returns, exactly the ordered quantity | 2 | $16.00 |
+| O-003 | Two units returned against one ordered | 0 | $0.00 |
+| O-404 | One unit returned with no matching order | 0 | $0.00 |
+
+The fixture contains five return records. Three units reconcile for $26.00
+at the recorded sale prices. Gross orders total five units and $42.00, giving
+two net units and $16.00 net order value. The two exception rows retain the
+claimed quantities and show the ordered quantity when known. No feed moves
+cash or adjusts a physical inventory observation.
