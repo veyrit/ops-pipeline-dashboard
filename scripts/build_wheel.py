@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("__init__.py", "__main__.py", "core.py", "dashboard.py")
+MODULES = ("__init__.py", "__main__.py", "core.py", "dashboard.py", "runner.py")
 NAME = "ops_pipeline_dashboard"
 VERSION = "1.0.0"
 INFO = f"{NAME}-{VERSION}.dist-info"
@@ -169,6 +169,41 @@ def check_rendered_section(files, name, expected):
             [(code, str(count)) for code, count in counts.items()], f"Installed {name} chart differs.")
 
 
+def verify_batch_cli(run, cli, db, work, fixtures, expected_report, previous_snapshot):
+    filenames = {"orders": "orders.csv", "prices": "prices.json", "inventory": "inventory.csv", "returns": "returns.csv"}
+    receipt = {
+        "version": 1,
+        "batch_id": "demo-001",
+        "sha256": {feed: hashlib.sha256((fixtures / name).read_bytes()).hexdigest() for feed, name in filenames.items()},
+        "warehouse_counts": {"orders": 3, "prices": 2, "inventory_snapshots": 4, "returns": 5},
+    }
+
+    def line(value):
+        return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+    expected = line(receipt)
+    for label, target in (("upgrade", db), ("fresh", work / "batch.sqlite")):
+        result = run(cli, "run-batch", "--db", target, "--batch-dir", fixtures)
+        require(result == expected, f"Installed {label} batch receipt differs from the fixture bytes and counts.")
+        require(schema_version(target) == 5, f"Installed {label} batch did not reach version 5.")
+        stored = run(cli, "receipt", "--db", target, "--batch-id", "demo-001")
+        require(stored == expected, f"Installed {label} batch receipt did not survive reopening.")
+        snapshot = installed_snapshot(run, cli, target, work / f"batch-{label}", expected_report)
+        require(snapshot == previous_snapshot, f"Installed {label} batch changed the analytical snapshot.")
+
+    # An additional fact changes the warehouse count while the earlier receipt still describes its own commit.
+    extra = work / "another-order.csv"
+    extra.write_bytes(b"order_id,sku,quantity,unit_cents\nO-004,SKU-A,1,1000\n")
+    updated = run(cli, "ingest", "--db", db, "--orders", extra, "--prices", fixtures / "prices.json")
+    require(json.loads(updated) == {"orders": 4, "prices": 2}, "Warehouse did not accept the independent update.")
+    event = run(cli, "schedule", "--db", db, "--batch-dir", fixtures, "--ticks", "1", "--interval-seconds", "1")
+    require(event == line({"tick": 1, "status": "ok", "receipt": receipt}), "Scheduled replay changed the saved receipt.")
+    require(run(cli, "receipt", "--db", db, "--batch-id", "demo-001") == expected, "Historical receipt changed.")
+    actual = json.loads(run(cli, "report", "--db", db))
+    require(actual["kpis"]["orders"] == 4 and actual["kpis"]["gross_cents"] == 5200,
+            "Replaying an earlier batch lost the later order.")
+
+
 def verify():
     """Compare independent source builds, then install and exercise the wheel outside both trees."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON")) and k != "VIRTUAL_ENV"}
@@ -249,6 +284,7 @@ def verify():
         require(schema_version(fresh) == 4, "Fresh four-feed warehouse has the wrong version.")
         require(installed_snapshot(run, cli, fresh, work / "fresh-all", combined) == all_snapshots[0],
                 "Fresh and migrated warehouses produced different snapshot bytes.")
+        verify_batch_cli(run, cli, db, work, fixtures, combined, all_snapshots[0])
         sha = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
         print(f"Verified {WHEEL}  sha256={sha}")
 

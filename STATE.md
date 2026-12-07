@@ -6,18 +6,27 @@ Huawei Step 2 R2 completed at `a40543af2a8ab469d7e068b0b10299f48cf533fd`
 with parent `960588dbf1fc44781a312c25fa275b62bd4f0ac3`. The operator
 transcript records 44 tests, 24 mutation kills, a three-packet CLEAR covering
 11 changed paths, and completion of the commit-hook and history gates.
-The Step 3 candidate adds a fourth synthetic feed, immutable return records,
-per-order reconciliation, and net units and value in offline reports.
+Huawei Step 3 completed at `69daadf378888c95b87434d06cd56627ea8923f8`
+with parent `a40543af2a8ab469d7e068b0b10299f48cf533fd`. The operator
+reported 59 tests, 35 mutation kills and the Huawei returns checkpoint PASS.
+Step 3 added return records, per-order reconciliation, and net units and value.
+
+The Step 4 candidate adds a local foreground scheduler, a four-feed manifest,
+and immutable batch receipts committed in the same transaction as the facts.
 
 ## Verified
 
 The Step 2 receipt lives under `.git/flagship3-step2/<root-commit>/receipt.json`.
 Before changing the checkout, the Step 3 harness checks the actual Step 2
 commit, tree, prepared and final receipts, gate logs and wheel identity.
-A completed Step 3 run writes `.git/flagship3-step3/<step2-commit>/receipt.json`
-with the observed parent, child, tests, mutations, wheel digest and reviewed
-packets. Hosted Actions, the Lenovo run and release publication have separate
-gates.
+The reported Step 3 receipt is
+`.git/flagship3-step3/a40543af2a8ab469d7e068b0b10299f48cf533fd/receipt.json`.
+The Step 4 harness checks that receipt, its prepared copy, its evidence logs,
+the incremental bundle, the parent commit and the Step 3 wheel digest before
+changing the checkout. A completed Step 4 run records its Huawei observations
+in `.git/flagship3-step4/<step3-commit>/receipt.json`. Batch receipts in
+SQLite describe ingestions. Git step receipts describe engineering checkpoints.
+Hosted Actions, the Lenovo run and release publication have separate gates.
 
 ### Step 2 first review
 
@@ -46,8 +55,9 @@ until the underlying discrepancy is resolved outside this slice.
 
 ## Exact next atomic step
 
-After Step 3 passes on Huawei, add a bounded local ETL runner for all four
-feeds, with scheduled runs, atomic batch receipts and verified retry behavior.
+After Step 4 passes on Huawei, add interactive offline filters and accessible
+drill-down with deterministic DOM checks. Preserve the static exports, live
+read-only query restrictions and zero-external-asset requirement.
 The planned 12 steps are:
 
 1. Orders + prices → SQLite → reconciliation → local dashboard checkpoint.

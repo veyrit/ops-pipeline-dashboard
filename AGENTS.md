@@ -91,3 +91,20 @@ in integer cents. Compute net units and net cents from gross less recognized
 returns in a single read snapshot. Exact equality recognizes a full return.
 Keep physical inventory, price exceptions and cash settlement separate from
 recognized returns.
+
+## Batch execution contract
+
+Capture the four named files as bounded bytes and verify each role against
+the published manifest. Parse the same bytes that were hashed. Under one
+SQLite write transaction, apply the schema upgrade and all source facts, then
+insert the receipt with the original warehouse counts. An identical replay
+must return the original receipt after any later writes. Reject a different
+set of feed bytes under a committed ID. Keep receipt lookup read-only and
+preserve the existing report schema, snapshot bytes and analytical query
+restrictions when enabling the ledger.
+
+A schedule has a finite tick count and fixed delay. Read the current manifest
+at every tick. Flush one JSON event per attempt, allow later ticks to retry
+and return the final tick's status. The producer retains each publication
+until it can read the committed receipt. Use local synthetic fixtures and
+temporary directories for failure, retry and concurrent-writer tests.

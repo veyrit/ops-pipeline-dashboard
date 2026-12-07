@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import tempfile
 from contextlib import closing, contextmanager
 from datetime import date
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 
@@ -23,6 +25,7 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 INTEGER = re.compile(r"(?:0|[1-9][0-9]{0,18})")
 FIELDS = ("order_id", "sku", "quantity", "unit_cents")
 APP_ID = 0x4F505331
+BATCH_ROLES = ("orders", "prices", "inventory", "returns")
 TABLES = {
     "prices": """CREATE TABLE prices (
         sku TEXT PRIMARY KEY, unit_cents INTEGER NOT NULL CHECK(unit_cents >= 0)
@@ -44,11 +47,15 @@ RETURNS_DDL = """CREATE TABLE returns (
     return_id TEXT PRIMARY KEY, order_id TEXT NOT NULL,
     quantity INTEGER NOT NULL CHECK(quantity > 0)
 ) STRICT, WITHOUT ROWID"""
+BATCHES_DDL = """CREATE TABLE batches (
+    batch_id TEXT PRIMARY KEY, receipt TEXT NOT NULL
+) STRICT, WITHOUT ROWID"""
 SCHEMAS = {
     1: TABLES,
     2: {**TABLES, "inventory": INVENTORY_DDL},
     3: {**TABLES, "returns": RETURNS_DDL},
     4: {**TABLES, "inventory": INVENTORY_DDL, "returns": RETURNS_DDL},
+    5: {**TABLES, "inventory": INVENTORY_DDL, "returns": RETURNS_DDL, "batches": BATCHES_DDL},
 }
 
 
@@ -56,7 +63,7 @@ class InputError(ValueError):
     """A source or warehouse fails the current contract."""
 
 
-def _text(path: Path) -> str:
+def _read_file(path: Path) -> bytes:
     path = Path(path)
     if not path.is_file():
         raise InputError("feed must be a regular file")
@@ -64,6 +71,10 @@ def _text(path: Path) -> str:
         data = source.read(MAX_INPUT_BYTES + 1)
     if len(data) > MAX_INPUT_BYTES:
         raise InputError("feed exceeds the 4 MiB per-file limit")
+    return data
+
+
+def _text(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -86,8 +97,8 @@ def _integer(value, minimum=0, *, csv_field=False) -> int:
     return value
 
 
-def _csv_records(path, name, fields):
-    rows = csv.reader(io.StringIO(_text(path), newline=""), strict=True)
+def _csv_records(raw, name, fields):
+    rows = csv.reader(io.StringIO(_text(raw), newline=""), strict=True)
     header = next(rows, [])
     if len(header) != len(fields) or set(header) != set(fields):
         raise InputError(f"{name} CSV must contain each required column exactly once")
@@ -97,16 +108,16 @@ def _csv_records(path, name, fields):
         yield dict(zip(header, row))
 
 
-def _orders(path):
-    for item in _csv_records(path, "orders", FIELDS):
+def _orders(raw):
+    for item in _csv_records(raw, "orders", FIELDS):
         yield (_id(item["order_id"]), _id(item["sku"]),
                _integer(item["quantity"], 1, csv_field=True),
                _integer(item["unit_cents"], csv_field=True))
 
 
-def _inventory(path):
+def _inventory(raw):
     fields = ("sku", "as_of", "on_hand", "reorder_point")
-    for item in _csv_records(path, "inventory", fields):
+    for item in _csv_records(raw, "inventory", fields):
         stamp = item["as_of"]
         try:
             canonical = date.fromisoformat(stamp).isoformat()
@@ -119,8 +130,8 @@ def _inventory(path):
                _integer(item["reorder_point"], csv_field=True))
 
 
-def _returns(path):
-    for item in _csv_records(path, "returns", ("return_id", "order_id", "quantity")):
+def _returns(raw):
+    for item in _csv_records(raw, "returns", ("return_id", "order_id", "quantity")):
         yield (_id(item["return_id"]), _id(item["order_id"]),
                _integer(item["quantity"], 1, csv_field=True))
 
@@ -132,8 +143,8 @@ def _object(pairs):
     return result
 
 
-def _prices(path):
-    data = json.loads(_text(path), object_pairs_hook=_object)
+def _prices(raw):
+    data = json.loads(_text(raw), object_pairs_hook=_object)
     if not isinstance(data, list):
         raise InputError("prices JSON must be an array")
     for item in data:
@@ -209,32 +220,63 @@ def _identify(path):
         raise InputError("expected a rollback-journal operations warehouse")
 
 
+def _target(db, feed_stats):
+    db = Path(db).absolute()
+    if db.is_symlink() or db.name.endswith(("-journal", "-wal", "-shm")):
+        raise InputError("choose a database file distinct from links and SQLite sidecars")
+    if db.exists() and any(os.path.samestat(db.stat(), source) for source in feed_stats):
+        raise InputError("a feed collides with the database")
+    _guard_sidecars(db, feed_stats)
+    return db
+
+
 def ingest(db, orders, prices, inventory=None, returns=None) -> dict:
     """Commit every supplied feed in one transaction or roll back the whole batch."""
+    paths = {"orders": Path(orders), "prices": Path(prices)}
+    if inventory is not None:
+        paths["inventory"] = Path(inventory)
+    if returns is not None:
+        paths["returns"] = Path(returns)
+    if not all(path.is_file() for path in paths.values()):
+        raise InputError("feed must be a regular file")
+    target = _target(db, [path.stat() for path in paths.values()])
+    return _ingest(target, {role: _read_file(path) for role, path in paths.items()})
+
+
+def ingest_batch(db, batch_id, raw_feeds) -> dict:
+    """Bind one identifier to the exact four byte strings parsed and committed."""
+    batch_id = _id(batch_id)
+    if type(raw_feeds) is not dict:
+        raise InputError("expected a mapping of four feed roles to bytes")
+    captured = raw_feeds.copy()
+    if captured.keys() != set(BATCH_ROLES):
+        raise InputError("expected exactly orders, prices, inventory and returns")
+    for data in captured.values():
+        if type(data) is not bytes or len(data) > MAX_INPUT_BYTES:
+            raise InputError("each captured feed must be bytes of at most 4 MiB")
+    digests = {role: hashlib.sha256(captured[role]).hexdigest() for role in BATCH_ROLES}
+    return _ingest(_target(db, ()), captured, batch=(batch_id, digests))
+
+
+def _ingest(db, raw, batch=None):
     try:
-        order_rows = _unique(_orders(orders))
-        inventory_rows = None if inventory is None else _unique(_inventory(inventory))
-        return_rows = None if returns is None else _unique(_returns(returns))
+        order_rows = _unique(_orders(raw["orders"]))
+        inventory_rows = _unique(_inventory(raw["inventory"])) if "inventory" in raw else None
+        return_rows = _unique(_returns(raw["returns"])) if "returns" in raw else None
     except csv.Error as exc:
         raise InputError("invalid feed CSV") from exc
     try:
-        price_rows = _unique(_prices(prices))
+        price_rows = _unique(_prices(raw["prices"]))
     except InputError:
         raise
     except (ValueError, RecursionError) as exc:
         raise InputError("invalid prices JSON") from exc
-    db = Path(db).absolute()
-    if db.is_symlink() or db.name.endswith(("-journal", "-wal", "-shm")):
-        raise InputError("choose a database file distinct from links and SQLite sidecars")
-    feeds = [Path(path).stat() for path in (orders, prices, inventory, returns) if path is not None]
-    if db.exists() and any(os.path.samestat(db.stat(), feed) for feed in feeds):
-        raise InputError("a feed collides with the database")
-    _guard_sidecars(db, feeds)
+    records = (order_rows, price_rows, inventory_rows, return_rows)
     if not db.exists():
         with tempfile.TemporaryDirectory(prefix=".ops-create-", dir=db.parent) as tmp:
             fresh = Path(tmp) / "warehouse"
             fresh.touch(mode=0o600)
-            result = _write(fresh, order_rows, price_rows, inventory_rows, return_rows, initialize=True)
+            result = _write(fresh, *records, batch=batch, initialize=True)
             try:
                 os.link(fresh, db)
             except FileExistsError:
@@ -244,16 +286,24 @@ def ingest(db, orders, prices, inventory=None, returns=None) -> dict:
     if not db.is_file():
         raise InputError("expected a regular warehouse file")
     _identify(db)
-    return _write(db, order_rows, price_rows, inventory_rows, return_rows)
+    return _write(db, *records, batch=batch)
 
 
-def _write(db, order_rows, price_rows, inventory_rows, return_rows, *, initialize=False):
+def _write(db, order_rows, price_rows, inventory_rows, return_rows, *, batch, initialize=False):
     uri = db.as_uri() + "?mode=rw"
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as conn, conn:
         conn.execute("PRAGMA trusted_schema=OFF")
         conn.execute("BEGIN IMMEDIATE")
         version = _schema(conn, initialize=initialize)
-        # Versions encode the enabled relations: 1 + inventory (1) + returns (2).
+        if batch is not None:
+            batch_id, digests = batch
+            if version == 5:
+                prior = _stored_receipt(conn, batch_id)
+                if prior is not None:
+                    if prior["sha256"] != digests:
+                        raise InputError("batch ID already belongs to different feed bytes")
+                    return prior
+        # Versions 1–4 encode 1 + inventory (1) + returns (2). Version 5 adds the ledger.
         target = version
         if inventory_rows is not None and "inventory" not in SCHEMAS[version]:
             conn.execute(INVENTORY_DDL)
@@ -261,6 +311,9 @@ def _write(db, order_rows, price_rows, inventory_rows, return_rows, *, initializ
         if return_rows is not None and "returns" not in SCHEMAS[version]:
             conn.execute(RETURNS_DDL)
             target += 2
+        if batch is not None and version != 5:
+            conn.execute(BATCHES_DDL)
+            target = 5
         if target != version:
             conn.execute(f"PRAGMA user_version={target}")
         _merge(conn, price_rows, "SELECT unit_cents FROM prices WHERE sku=?",
@@ -278,19 +331,43 @@ def _write(db, order_rows, price_rows, inventory_rows, return_rows, *, initializ
             _merge(conn, return_rows, "SELECT order_id,quantity FROM returns WHERE return_id=?",
                    "INSERT INTO returns VALUES (?, ?, ?)")
             counts["returns"] = conn.execute("SELECT count(*) FROM returns").fetchone()[0]
-        return counts
+        if batch is None:
+            return counts
+        receipt = {"version": 1, "batch_id": batch_id, "sha256": digests, "warehouse_counts": counts}
+        encoded = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        conn.execute("INSERT INTO batches (batch_id, receipt) VALUES (?, ?)", (batch_id, encoded))
+        return receipt
 
 
-def _read_action(action, table, column, db_name, source):
+def _stored_receipt(conn, batch_id):
+    row = conn.execute("SELECT receipt FROM batches WHERE batch_id=?", (batch_id,)).fetchone()
+    if row is None:
+        return None
+    # Validate the recorded envelope independently of the current warehouse counts.
+    receipt = json.loads(row[0], object_pairs_hook=_object)
+    if (not isinstance(receipt, dict) or receipt.keys() != {"batch_id", "version", "sha256", "warehouse_counts"}
+            or receipt["batch_id"] != batch_id or type(receipt["version"]) is not int or receipt["version"] != 1):
+        raise InputError("invalid stored batch receipt")
+    digests = receipt["sha256"]
+    counts = receipt["warehouse_counts"]
+    if (not isinstance(digests, dict) or digests.keys() != set(BATCH_ROLES)
+            or not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for v in digests.values())
+            or not isinstance(counts, dict) or counts.keys() != {"orders", "prices", "inventory_snapshots", "returns"}
+            or not all(type(v) is int and v >= 0 for v in counts.values())):
+        raise InputError("invalid stored batch hashes or counts")
+    return receipt
+
+
+def _read_action(action, table, column, db_name, source, *, allowed=SCHEMAS[4]):
     if action == sqlite3.SQLITE_SELECT:
         return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_READ and db_name == "main" and table in SCHEMAS[4] and source is None:
+    if action == sqlite3.SQLITE_READ and db_name == "main" and table in allowed and source is None:
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
 
 @contextmanager
-def _snapshot(db):
+def _snapshot(db, *, receipt_only=False):
     """Pin the schema version and all report queries to the same read transaction."""
     path = Path(db).absolute()
     if path.is_symlink() or not path.is_file():
@@ -303,7 +380,10 @@ def _snapshot(db):
         conn.execute("PRAGMA query_only=ON")
         conn.execute("BEGIN")
         version = _schema(conn)
-        conn.set_authorizer(_read_action)
+        if receipt_only:
+            conn.set_authorizer(partial(_read_action, allowed=("batches",)))
+        else:
+            conn.set_authorizer(_read_action)
         yield conn, version
 
 
@@ -312,6 +392,16 @@ def reader(db):
     """Open an existing warehouse in one read snapshot with an SQL read allowlist."""
     with _snapshot(db) as (conn, _):
         yield conn
+
+
+def batch_receipt(db, batch_id) -> dict:
+    """Read the original checkpoint for a batch through a ledger-only connection."""
+    batch_id = _id(batch_id)
+    with _snapshot(db, receipt_only=True) as (conn, version):
+        receipt = _stored_receipt(conn, batch_id) if version == 5 else None
+        if receipt is None:
+            raise InputError("batch receipt not found")
+        return receipt
 
 
 def _inventory_report(conn):

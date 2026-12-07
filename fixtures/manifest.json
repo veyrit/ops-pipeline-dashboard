@@ -1,0 +1,10 @@
+{
+  "batch_id": "demo-001",
+  "sha256": {
+    "inventory": "fcd5ec58d0851a0219fb5148e90b5160cd3086d6b90a79fa63e36593315ca90f",
+    "orders": "864c3c47e80f0f38a22834aaecede5a838c2d8591e09dcf636c9d1cd5a87ba47",
+    "prices": "a8068deeda8c685bfab4627676921ac8f96052b929e6f27a343ba17c661d7746",
+    "returns": "5565b5e74a8ff2e232c440d41db83939095710aa2451c262ab334cf1d3f5b9b0"
+  },
+  "version": 1
+}

@@ -97,3 +97,42 @@ at the recorded sale prices. Gross orders total five units and $42.00, giving
 two net units and $16.00 net order value. The two exception rows retain the
 claimed quantities and show the ordered quantity when known. No feed moves
 cash or adjusts a physical inventory observation.
+
+## Run all four feeds on a schedule
+
+From the repository root, try the supplied batch in a dedicated warehouse:
+
+```sh
+mkdir -p data
+.venv/bin/python -B -m ops_pipeline run-batch --db data/batches.sqlite --batch-dir fixtures
+.venv/bin/python -B -m ops_pipeline receipt --db data/batches.sqlite --batch-id demo-001
+.venv/bin/python -B -m ops_pipeline schedule --db data/batches.sqlite --batch-dir fixtures --ticks 2 --interval-seconds 1
+```
+
+The first command commits the orders, prices, inventory and returns together
+with a receipt. The fixture receipt records three orders, two prices, four
+inventory observations and five return records in a fresh warehouse. These
+are warehouse totals at the original commit. Receipt lookup is read-only.
+The two scheduled ticks replay the same batch and return that original
+receipt, including its four SHA-256 digests, even if the warehouse later grows.
+Use `report` or the dashboard for current metrics.
+
+To publish a batch, use a local directory containing four regular files named
+`orders.csv`, `prices.json`, `inventory.csv` and `returns.csv`. Follow the
+example in `fixtures/manifest.json`. Supply version 1, a batch ID, and the
+lowercase SHA-256 of the exact file bytes for each role. The limits are 64 KiB
+for the manifest and 4 MiB per feed. Keep the warehouse in a separate
+directory. Stage the incoming files separately, rename each into place, and
+rename the completed manifest to `manifest.json` last. Keep that publication
+available until its batch ID has a receipt. Each tick reads one publication.
+A batch replaced between ticks can be missed.
+
+The scheduler runs in the foreground for 1–60 ticks with a fixed delay of
+1–3600 seconds between the end of one tick and the start of the next.
+The first tick starts immediately. Each tick prints one flushed JSON line.
+An invalid or incomplete batch produces an error event. Correct the publication
+and a later tick can retry. The process exits successfully if its final tick
+succeeds, so inspect the event lines for earlier failures. A changed feed
+under a committed batch ID, including a whitespace-only change, is a conflict.
+A new publication with a new ID still has to satisfy each feed's existing
+record-level replay and conflict rules.

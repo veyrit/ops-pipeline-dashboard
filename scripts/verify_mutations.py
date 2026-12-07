@@ -38,6 +38,10 @@ def returns(label, before, after, test, witness):
     return Mutation(label, "ops_pipeline/core.py", before, after, "test_returns.ReturnsTest." + test, witness)
 
 
+def batch(label, file, before, after, test, witness):
+    return Mutation(label, "ops_pipeline/" + file + ".py", before, after, "test_batch.BatchTest." + test, witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -140,6 +144,29 @@ MUTATIONS = [
              'alert_rows(returns["alerts"], fields, "No return exceptions.")',
              'alert_rows(returns["alerts"][:1], fields, "No return exceptions.")',
              "test_returns_dashboard.ReturnsDashboardTest.test_returns_snapshot", "RETURN_DOM_EVIDENCE"),
+    batch("skip verifying captured bytes", "runner", "if hashlib.sha256(data).hexdigest() != hashes[name]:",
+          "if False:", "test_hash_mismatch_never_enters_writer", "MANIFEST_DIGEST"),
+    batch("accept an over-limit manifest", "runner", "if len(data) > limit:", "if len(data) > limit + 1:",
+          "test_exact_manifest_limit_with_valid_json", "MANIFEST_BYTE_LIMIT"),
+    batch("reuse previous tick receipt", "runner", "receipt = run_batch(db, batch_dir)",
+          "receipt = run_batch(db, batch_dir) if tick == 1 else receipt",
+          "test_schedule_reads_every_tick_and_waits_only_between", "FRESH_TICK"),
+    batch("wait after final tick", "runner", "if tick < ticks:", "if tick <= ticks:",
+          "test_schedule_one_tick_and_cli_limits", "WAIT_BETWEEN"),
+    batch("exit successfully on final scheduling error", "runner", 'return int(event["status"] == "error")',
+          "return 0", "test_schedule_final_failure_retains_successful_receipt", "SCHEDULE_FINAL_ERROR"),
+    batch("accept a batch ID with different byte hashes", "core", 'if prior["sha256"] != digests:',
+          'if False:', "test_same_parsed_rows_with_changed_source_bytes_conflict", "RAW_ID_CONFLICT"),
+    batch("recompute original receipt from current counts", "core", "return prior",
+          'prior["warehouse_counts"]["orders"] = conn.execute("SELECT count(*) FROM orders").fetchone()[0]\n'
+          "                    return prior", "test_original_receipt_after_unrelated_new_batch", "ORIGINAL_RECEIPT"),
+    batch("commit before storing the ledger entry", "core",
+          'conn.execute("INSERT INTO batches (batch_id, receipt) VALUES (?, ?)", (batch_id, encoded))',
+          'conn.commit()\n        conn.execute("INSERT INTO batches (batch_id, receipt) VALUES (?, ?)", (batch_id, encoded))',
+          "test_receipt_insert_failure_rolls_back_schema_and_rows", "LEDGER_ATOMIC"),
+    batch("allow receipt queries to inspect order facts", "core",
+          'partial(_read_action, allowed=("batches",))', 'partial(_read_action, allowed=("batches", "orders"))',
+          "test_receipt_and_report_readers_have_distinct_query_scopes", "LEDGER_ISOLATION"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous
