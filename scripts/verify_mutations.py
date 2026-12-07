@@ -42,6 +42,10 @@ def batch(label, file, before, after, test, witness):
     return Mutation(label, "ops_pipeline/" + file + ".py", before, after, "test_batch.BatchTest." + test, witness)
 
 
+def explorer(label, before, after, test, witness):
+    return Mutation(label, "ops_pipeline/dashboard.py", before, after, "test_explorer.ExplorerTest." + test, witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -167,6 +171,24 @@ MUTATIONS = [
     batch("allow receipt queries to inspect order facts", "core",
           'partial(_read_action, allowed=("batches",))', 'partial(_read_action, allowed=("batches", "orders"))',
           "test_receipt_and_report_readers_have_distinct_query_scopes", "LEDGER_ISOLATION"),
+    explorer("overstate per-code radio counts", "options.append((code, label, count))",
+             "options.append((code, label, count + 1))", "test_nonuniform_counts_reflect_rows", "FACET_COUNTS"),
+    explorer("default to only price mismatches", 'if value == "all" else ""', 'if value == "PRICE_MISMATCH" else ""',
+             "test_native_filter_group_and_independent_counts", "DEFAULT_ALL"),
+    explorer("leave filtering disconnected from the checked control", "#filter-{code}:checked", "#filter-{code}:disabled",
+             "test_rendered_selector_wiring_all_and_each_code", "FILTER_SELECTOR"),
+    explorer("hide even the selected type of alert", '[data-alert-code]:not([data-alert-code="{code}"])',
+             '[data-alert-code]:not([data-alert-code="unknown"])',
+             "test_rendered_selector_wiring_all_and_each_code", "FILTER_ROWS"),
+    explorer("leave unrelated source tables visible", '[data-evidence-source]:not([data-evidence-source="{source}"])',
+             '[data-evidence-source="not-a-source"]',
+             "test_rendered_selector_wiring_all_and_each_code", "FILTER_TABLES"),
+    explorer("hide the selected zero-count explanation", '[data-empty-for="{code}"]{{display:block}}',
+             '[data-empty-for="{code}"]{{display:none}}', "test_zero_filter_shows_only_its_explanation", "FILTER_EMPTY"),
+    explorer("add prices when computing the discrepancy", "abs(observed - expected)", "abs(observed + expected)",
+             "test_rows_link_to_native_record_specific_details", "DRILL_EVIDENCE"),
+    explorer("remove source context from duplicate record disclosure names", 'aria-label="{summary} — {ALERT_LABELS[code]}"',
+             'aria-label="{summary}"', "test_rows_link_to_native_record_specific_details", "DISCLOSURE_NAME"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous

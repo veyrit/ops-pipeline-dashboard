@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -24,6 +25,20 @@ NAME = "ops_pipeline_dashboard"
 VERSION = "1.0.0"
 INFO = f"{NAME}-{VERSION}.dist-info"
 WHEEL = f"{NAME}-{VERSION}-py3-none-any.whl"
+# Observed on the issued Step 4 fixtures. Columns are the JSON and SVG SHA-256 digests.
+STEP4_OUTPUTS = {
+    1: ("d311732faf23176d7487fc9f7ddced518dc9af39abdb33bc577aa9eb9cc98694",
+        "a2057506e6e61816417d4393b35be2fc2cdd4548a021c77025104e8d38756c67"),
+    2: ("1a6bd21fb587521f5f189c5c67972237400d09ac7f9362b74159dd355b8d8f61",
+        "33cbed6c8ab3f2b0a952b6ff624972ddfd0af12726a674e31ccccc085aa30c8c"),
+    3: ("f5993af3464bc8291ffb759545ba6ce27d57dedcfca41d19c0e658be2cfda0cd",
+        "5e4910538162cf4296f61619496a3e648bb80e708a9dae9a63928122e8946cb4"),
+    4: ("b46ce469f409a67d721976705d0118b930cae3261360e426e95e797dd3e120c1",
+        "8636c1ecd85173d5d78f08f50963a8b014ec42db350eddb924419ce96d43884d"),
+}
+STEP4_OUTPUTS[5] = STEP4_OUTPUTS[4]
+STEP4_EMPTY = ("2c3a73bf994b56f93f318dd38abb281f624cd6e659bb84dbc81bdd782b58c033",
+               "42b1910208997f6a40dd8db5ca2bcbdd4ad7917c50a3ee325e8a521283fab8a5")
 EXPECTED = {
     "kpis": {"orders": 3, "units": 5, "gross_cents": 4200, "anomalies": 2},
     "alerts": [
@@ -138,14 +153,69 @@ def schema_version(path):
         return db.execute("PRAGMA user_version").fetchone()[0]
 
 
-def installed_snapshot(run, cli, db, dest, expected):
+def installed_snapshot(run, cli, db, dest, expected, *, baseline=None):
     raw = run(cli, "report", "--db", db)
     require(json.loads(raw) == expected, "Installed report differs from the fixture oracle.")
     run(cli, "snapshot", "--db", db, "--out", dest)
     files = {path.name: path.read_bytes() for path in dest.iterdir()}
     require(files.keys() == {"index.html", "chart.svg", "report.json"}, "Installed snapshot inventory differs.")
     require(files["report.json"] == raw, "Installed snapshot and the printed report differ.")
+    hashes = tuple(hashlib.sha256(files[name]).hexdigest() for name in ("report.json", "chart.svg"))
+    require(hashes == (baseline or STEP4_OUTPUTS[schema_version(db)]),
+            "Installed JSON or SVG differs from the Step 4 fixture output.")
+    check_interaction(files["index.html"], expected)
     return files
+
+
+def check_interaction(data, expected):
+    page = ET.fromstring(data)
+    controls = page.find(".//fieldset[@id='alert-filters']")
+    require(controls is not None and controls.findtext("legend"), "Installed filters need a fieldset and legend.")
+    groups = {"prices": (expected["alerts"], "order_id", ("PRICE_MISMATCH", "MISSING_PRICE"))}
+    if "inventory" in expected:
+        groups["inventory"] = (expected["inventory"]["alerts"], "sku", ("OUT_OF_STOCK", "LOW_STOCK", "MISSING_INVENTORY"))
+    if "returns" in expected:
+        groups["returns"] = (expected["returns"]["alerts"], "order_id", ("RETURN_EXCEEDS_ORDER", "RETURN_ORDER_MISSING"))
+    counts = {}
+    evidence = page.find(".//*[@id='evidence']")
+    require(evidence is not None, "Installed report lacks its evidence area.")
+    for source, (alerts, key, codes) in groups.items():
+        counts.update(dict.fromkeys(codes, 0))
+        table = evidence.find(f".//*[@data-evidence-source='{source}']")
+        require(table is not None, f"Installed evidence lacks {source}.")
+        pairs = [(row["code"], row[key]) for row in alerts]
+        rows = table.findall(".//tr[@data-alert-code]")
+        require([(r.get("data-alert-code"), r.get("data-record-id")) for r in rows] == pairs,
+                f"Installed {source} evidence differs from the fixture.")
+        for row, (code, record_id) in zip(rows, pairs, strict=True):
+            detail = row.find(".//details")
+            require(detail is not None and detail.findtext("summary") == f"Evidence for {record_id}" and
+                    detail.findtext("p"), f"Installed evidence for {record_id} lacks a labeled drill-down.")
+            counts[code] = counts.get(code, 0) + 1
+    counts["all"] = sum(counts.values())
+    css = page.findtext(".//style", default="")
+    hidden = set()
+    for selectors, properties in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if "display:none" in properties.replace(" ", "").split(";"):
+            hidden.update(selector.strip() for selector in selectors.split(","))
+    radios = controls.findall(".//input[@type='radio']")
+    require(len(radios) == len(counts) and {r.get("value") for r in radios} == counts.keys(),
+            "Installed filter choices differ from the applicable fixture codes.")
+    for radio in radios:
+        value = radio.get("value")
+        target = "filter-" + value
+        require(radio.get("id") == target and radio.get("name") == "alert-filter" and radio.get("aria-controls") == "evidence" and
+                ("checked" in radio.attrib) == (value == "all"), "Unexpected installed filter state.")
+        label = controls.find(f".//label[@for='{target}']")
+        require(label is not None and label.get("data-count") == str(counts[value]) and
+                "".join(label.itertext()).endswith(f" ({counts[value]})"),
+                f"Installed filter lacks the correct count or label for {value}.")
+        if value != "all":
+            rule = f'#alert-filters:has(#{target}:checked) ~ #evidence [data-alert-code]:not([data-alert-code="{value}"])'
+            require(rule in hidden, f"Installed stylesheet cannot hide other evidence when {value} is selected.")
+        if value != "all" and counts[value] == 0:
+            require(evidence.findtext(f".//p[@data-empty-for='{value}']"),
+                    f"Installed empty filter lacks an explanation for {value}.")
 
 
 def check_rendered_section(files, name, expected):
@@ -254,6 +324,13 @@ def verify():
             require(json.loads(result) == {"orders": 3, "prices": 2}, "Installed ingestion or replay differs.")
         require(schema_version(db) == 1, "Expected a version 1 warehouse before inventory ingestion.")
         installed_snapshot(run, cli, db, work / "before-inventory", EXPECTED)
+        empty_db = work / "empty.sqlite"
+        empty_orders, empty_prices = work / "empty-orders.csv", work / "empty-prices.json"
+        empty_orders.write_bytes(b"order_id,sku,quantity,unit_cents\n")
+        empty_prices.write_bytes(b"[]\n")
+        run(cli, "ingest", "--db", empty_db, "--orders", empty_orders, "--prices", empty_prices)
+        installed_snapshot(run, cli, empty_db, work / "empty-snapshot",
+                           {"kpis": dict.fromkeys(EXPECTED["kpis"], 0), "alerts": []}, baseline=STEP4_EMPTY)
         inventory_snapshots = []
         for dest in ("with-inventory", "after-replay"):
             result = run(*ingest, "--inventory", fixtures / "inventory.csv")
@@ -266,6 +343,10 @@ def verify():
         check_rendered_section(inventory_snapshots[0], "inventory", EXPECTED_INVENTORY)
 
         returns = ["--returns", fixtures / "returns.csv"]
+        returns_only = work / "returns-only.sqlite"
+        run(cli, "ingest", "--db", returns_only, *base_feeds, *returns)
+        require(schema_version(returns_only) == 3, "Fresh returns-only warehouse has the wrong version.")
+        installed_snapshot(run, cli, returns_only, work / "returns-only", {**EXPECTED, "returns": EXPECTED_RETURNS})
         combined = {**EXPECTED, "inventory": EXPECTED_INVENTORY, "returns": EXPECTED_RETURNS}
         all_snapshots = []
         for dest in ("with-returns", "returns-replay"):

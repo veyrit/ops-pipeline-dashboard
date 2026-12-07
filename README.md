@@ -33,6 +33,34 @@ python3.13 -I -B scripts/build_wheel.py --verify
 See AGENTS.md for the engineering and release rules, and STATE.md for the
 current evidence boundary and next slice.
 
+## Explore alert evidence offline
+
+Open the exported `index.html` directly in Firefox or Chromium, or open the
+loopback address printed by `serve`. The alert filter starts on **All alerts**. Select
+an alert type to see its matching evidence. The count beside each choice is
+the number of matching records in this report. A zero count is selectable.
+The KPI cards and chart always describe the full warehouse snapshot.
+
+Expand **Evidence for** an order or SKU to see the figures behind its alert.
+For example, the four-feed fixture has seven alerts. The unit price mismatch filter selects
+O-002, whose recorded unit price was 800 cents against a catalog price of
+750 cents. Out of stock selects SKU-A, whose latest observed count is zero.
+The missing inventory alert for SKU-C means its count is unknown.
+
+Use Tab to reach the radio group, arrow keys to change the filter, and Tab
+to reach a visible evidence summary. Enter or Space opens and closes it.
+These controls use native HTML and CSS and work with JavaScript disabled.
+Filtering and opening evidence happen inside the displayed page. Reload the
+loopback page to read the latest committed data. A saved export keeps the
+figures from the time it was created. To try the new HTML alongside an older
+export, choose a fresh directory:
+
+```sh
+.venv/bin/python -B -m ops_pipeline snapshot --db data/batches.sqlite --out data/alert-explorer
+```
+
+This example uses the warehouse created by the four-feed batch command below.
+
 ## Daily inventory
 
 Supply an inventory CSV to ingest the three feeds together. Run from the

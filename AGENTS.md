@@ -108,3 +108,17 @@ at every tick. Flush one JSON event per attempt, allow later ticks to retry
 and return the final tick's status. The producer retains each publication
 until it can read the committed receipt. Use local synthetic fixtures and
 temporary directories for failure, retry and concurrent-writer tests.
+
+## Dashboard interaction
+
+Build controls, counts and drill-down evidence from the same report object
+used for the chart and KPI cards. Offer the alert codes supported by the
+current warehouse schema, including those with zero matching records.
+Filter only the evidence tables. Preserve the original report order and
+distinguish an unavailable observed value from a numeric zero.
+
+Use native, labeled keyboard-operable controls. Ship the interaction inside
+the existing HTML export so file and loopback viewing work offline with
+JavaScript disabled. Keep the query, route, CSP and package boundaries intact.
+Exercise the control-to-row mapping, accessible disclosure names, derived
+evidence, empty results, and identical static and live output on fixed data.
