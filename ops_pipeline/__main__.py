@@ -12,17 +12,18 @@ from . import core, dashboard
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ops-pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
-    ingest = commands.add_parser("ingest", help="ingest one atomic orders and pricing batch")
+    ingest = commands.add_parser("ingest", help="ingest orders, prices and optional dated inventory atomically")
     ingest.add_argument("--db", type=Path, required=True)
     ingest.add_argument("--orders", type=Path, required=True)
     ingest.add_argument("--prices", type=Path, required=True)
+    ingest.add_argument("--inventory", type=Path, help="optional dated inventory CSV")
     query = commands.add_parser("report", help="print the read-only reconciliation as JSON")
     query.add_argument("--db", type=Path, required=True)
     dashboard.register(commands)
     args = parser.parse_args(argv)
     try:
         if args.command == "ingest":
-            result = core.ingest(args.db, args.orders, args.prices)
+            result = core.ingest(args.db, args.orders, args.prices, args.inventory)
         elif args.command == "report":
             result = core.report(args.db)
         else:

@@ -1,6 +1,7 @@
 """Build the pure-Python release wheel without third-party build dependencies."""
 import argparse
 import base64
+from contextlib import closing
 import csv
 import hashlib
 import importlib.util
@@ -9,10 +10,12 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import tomllib
+import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +29,14 @@ EXPECTED = {
     "alerts": [
         {"order_id": "O-002", "code": "PRICE_MISMATCH", "observed_cents": 800, "expected_cents": 750},
         {"order_id": "O-003", "code": "MISSING_PRICE", "observed_cents": 600, "expected_cents": None},
+    ],
+}
+EXPECTED_INVENTORY = {
+    "kpis": {"tracked_skus": 3, "on_hand_units": 5, "exceptions": 3},
+    "alerts": [
+        {"sku": "SKU-A", "as_of": "2026-12-02", "code": "OUT_OF_STOCK", "on_hand": 0, "reorder_point": 2},
+        {"sku": "SKU-B", "as_of": "2026-12-02", "code": "LOW_STOCK", "on_hand": 2, "reorder_point": 3},
+        {"sku": "SKU-C", "as_of": None, "code": "MISSING_INVENTORY", "on_hand": None, "reorder_point": None},
     ],
 }
 
@@ -50,7 +61,10 @@ def source_files():
             "The release metadata differs from the offline CPython 3.13 MIT contract.")
     scripts = project["scripts"]
     require(scripts == {"ops-pipeline": "ops_pipeline.__main__:main"}, "Unexpected console entry point.")
-    files = {f"ops_pipeline/{name}": (ROOT / "ops_pipeline" / name).read_bytes() for name in MODULES}
+    package = ROOT / "ops_pipeline"
+    found = {source.relative_to(package).as_posix() for source in package.rglob("*.py")}
+    require(found == set(MODULES), "Wheel manifest differs from the source package's Python modules.")
+    files = {f"ops_pipeline/{name}": (package / name).read_bytes() for name in MODULES}
     files[f"{INFO}/licenses/LICENSE"] = (ROOT / "LICENSE").read_bytes()
     files[f"{INFO}/METADATA"] = (
         f"Metadata-Version: 2.4\nName: {project['name']}\nVersion: {VERSION}\n"
@@ -109,6 +123,21 @@ def inspect_archive(path):
             require(archive.read(name) == data, f"Altered archive member: {name}")
 
 
+def schema_version(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute("PRAGMA user_version").fetchone()[0]
+
+
+def installed_snapshot(run, cli, db, dest, expected):
+    raw = run(cli, "report", "--db", db)
+    require(json.loads(raw) == expected, "Installed report differs from the fixture oracle.")
+    run(cli, "snapshot", "--db", db, "--out", dest)
+    files = {path.name: path.read_bytes() for path in dest.iterdir()}
+    require(files.keys() == {"index.html", "chart.svg", "report.json"}, "Installed snapshot inventory differs.")
+    require(files["report.json"] == raw, "Installed snapshot and the printed report differ.")
+    return files
+
+
 def verify():
     """Compare independent source builds, then install and exercise the wheel outside both trees."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON")) and k != "VIRTUAL_ENV"}
@@ -152,10 +181,29 @@ def verify():
         cli = envdir / "bin/ops-pipeline"
         db = work / "installed.sqlite"
         fixtures = ROOT / "fixtures"
+        ingest = [cli, "ingest", "--db", db, "--orders", fixtures / "orders.csv", "--prices", fixtures / "prices.json"]
         for _ in range(2):
-            result = run(cli, "ingest", "--db", db, "--orders", fixtures / "orders.csv", "--prices", fixtures / "prices.json")
+            result = run(*ingest)
             require(json.loads(result) == {"orders": 3, "prices": 2}, "Installed ingestion or replay differs.")
-        require(json.loads(run(cli, "report", "--db", db)) == EXPECTED, "Installed report differs.")
+        require(schema_version(db) == 1, "Expected a version 1 warehouse before inventory ingestion.")
+        installed_snapshot(run, cli, db, work / "before-inventory", EXPECTED)
+        inventory_snapshots = []
+        for dest in ("with-inventory", "after-replay"):
+            result = run(*ingest, "--inventory", fixtures / "inventory.csv")
+            require(json.loads(result) == {"orders": 3, "prices": 2, "inventory_snapshots": 4},
+                    "Installed inventory ingestion or replay differs.")
+            require(schema_version(db) == 2, "Installed inventory ingestion did not migrate to version 2.")
+            inventory_snapshots.append(installed_snapshot(run, cli, db, work / dest,
+                                                          {**EXPECTED, "inventory": EXPECTED_INVENTORY}))
+        require(inventory_snapshots[0] == inventory_snapshots[1], "Replayed inventory produced different snapshot bytes.")
+        page = ET.fromstring(inventory_snapshots[0]["index.html"])
+        cards = page.findall(".//section[@id='inventory']//dd[@data-kpi]")
+        require({n.get("data-kpi"): n.text for n in cards} == {k: str(v) for k, v in EXPECTED_INVENTORY["kpis"].items()},
+                "Installed HTML inventory figures differ.")
+        svg = ET.fromstring(inventory_snapshots[0]["chart.svg"])
+        bars = svg.findall(".//{*}g[@data-series='inventory']/{*}g")
+        require([(g.get("data-code"), g.get("data-count")) for g in bars] ==
+                [(a["code"], "1") for a in EXPECTED_INVENTORY["alerts"]], "Installed inventory chart differs.")
         sha = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
         print(f"Verified {WHEEL}  sha256={sha}")
 

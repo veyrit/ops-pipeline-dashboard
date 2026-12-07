@@ -2,33 +2,46 @@
 
 ## Completed
 
-Step 1 candidate contains the orders and pricing ingestion slice, two
-reconciliation alerts, offline dashboard, package builder, local commit hook
-and hosted workflow definitions. Release status is pre-release.
+The operator reported the Huawei Step 1 PASS. Its local receipt binds the root
+commit to the orders/pricing checkpoint. The Step 2 harness verifies that
+receipt and the exact root tree before accepting a parent. The Step 2 candidate
+adds daily inventory, three inventory exception codes and offline dashboard
+coverage while retaining the two-feed interfaces.
 
 ## Verified
 
-A successful local Step 1 run leaves .git/flagship3-step1/receipt.json with
-the root commit, reviewed tree, gate evidence and wheel digest. Compare the
-receipt with HEAD before citing the result. This tracked file is part of the
-candidate reviewed before commit. It contains no claim that Huawei, hosted CI
-or the Lenovo clean-room has run.
+For the Huawei Step 1 evidence use .git/flagship3-step1/receipt.json.
+For a completed Huawei Step 2 use .git/flagship3-step2/<root-commit>/receipt.json.
+The Step 2 receipt identifies the actual parent, child, staged tree, regression
+and mutation counts, wheel digest and reviewed packets. A candidate checkout
+on its own establishes none of those run results. Hosted Actions, the Lenovo
+clean-room check and release publication have their own later gates.
+
+### Step 2 first review
+
+The Huawei operator transcript records a FINDINGS verdict for candidate tree
+`58ab59b2f60f89d58e07f4fd27ee6e27bb34ce1e`. Its first packet reported
+that the header check reused an earlier result based on file metadata and
+that regular WAL sidecars could pass the path check. The run stopped before
+the inventory checkpoint. The revised candidate reads the header afresh and
+checks both WAL sidecar names. Its Huawei result belongs in its own verified
+receipt. The earlier transcript stays with the original candidate.
 
 ## Known edge cases
 
-Each order has one SKU. Catalog prices are immutable within this slice. A
-later first price can resolve a missing-price alert in the next report. Changed
-values for an existing key require a future versioning contract. Gross uses
-observed order prices, includes alerted orders and excludes future returns.
-Inputs use USD integer cents. Dashboards report the current warehouse snapshot.
-This fixture establishes correctness for its declared cases. Throughput and
-production-scale latency require later measured workloads.
+An order has one SKU, an integer quantity and a USD price in cents. Inventory
+is a single daily count per SKU across the synthetic operation. There are no
+locations, reservation quantities or intraday corrections. The latest available
+date per SKU determines stock status. Missing dates or quantities fail input
+validation. An ordered SKU absent from all inventory snapshots has unknown
+stock. The supported SQLite file format uses the default rollback journal.
+Externally converted WAL files require separate handling. Gross order value includes flagged orders and excludes returns.
 
 ## Exact next atomic step
 
-After Step 1 passes on Huawei, add inventory snapshots and deterministic stock
-exceptions, with boundary fixtures and isolated mutation checks. Keep the
-first slice green. The planned 12 steps are:
+After the Step 2 Huawei checkpoint passes, add returns as the fourth feed.
+Reconcile return quantities to orders and verify net units and net value
+through the CLI and dashboard. The planned 12 steps are:
 
 1. Orders + prices → SQLite → reconciliation → local dashboard checkpoint.
 2. Inventory ingestion and stock exceptions.

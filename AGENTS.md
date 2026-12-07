@@ -51,3 +51,25 @@ claims against measured runs. After the approved release, verify the tag and
 download every asset anonymously, recording digests. Use commit-tree and
 update-ref to add the final STATE.md on local closeout/flagship3-v1.0.0.
 Verify local main, public main and v1.0.0 still identify exactly one commit.
+
+## Inventory contract
+
+Treat (SKU, as_of) as an immutable observation key. Use an ISO YYYY-MM-DD
+calendar date, a nonnegative integer on-hand count and a nonnegative integer
+reorder point. Compare only the latest observed date for each SKU. Include
+counted SKUs with no orders. An ordered SKU with no observation gets one
+MISSING_INVENTORY alert with null evidence. A reported count of zero gets
+OUT_OF_STOCK. A positive count strictly below its reorder point gets
+LOW_STOCK. Keep inventory and price exceptions in their own report sections.
+Order value uses the existing recorded unit prices.
+
+Upgrade the schema inside the three-feed transaction. Reading a version 1
+database must preserve its schema and its two-feed report. A late, older
+inventory observation adds history without changing the latest counts.
+
+For an existing warehouse, read the on-disk SQLite header on every read and
+ingest operation. Keep the file descriptor for that check in an isolated
+process so its close cannot disturb a SQLite connection in the caller.
+Reject either WAL sidecar before entering SQLite. A possible rollback journal
+belongs to SQLite recovery. Keep its contents intact. External file
+replacement or journal-mode maintenance requires the pipeline to be idle.

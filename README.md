@@ -31,3 +31,36 @@ python3.13 -I -B scripts/build_wheel.py --verify
 
 See AGENTS.md for the engineering and release rules, and STATE.md for the
 current evidence boundary and next slice.
+
+## Daily inventory
+
+Supply an inventory CSV to ingest the three feeds together. Run from the
+repository root with the fixture warehouse used above. Stop the viewer with
+Ctrl+C first if that terminal is still serving it.
+
+```sh
+.venv/bin/python -B -m ops_pipeline ingest --db data/ops.sqlite --orders fixtures/orders.csv --prices fixtures/prices.json --inventory fixtures/inventory.csv
+.venv/bin/python -B -m ops_pipeline report --db data/ops.sqlite
+.venv/bin/python -B -m ops_pipeline snapshot --db data/ops.sqlite --out data/inventory-snapshot
+```
+
+Use a warehouse created by the pipeline with SQLite’s default rollback journal.
+On each operation against an existing warehouse, the app checks the current
+header and refuses an existing `-wal` or `-shm` sidecar. It leaves those files
+in place. For external maintenance that replaces the file or changes its journal
+mode, stop the viewer and wait for active imports to finish first. Normal
+pipeline readers and writers can run together.
+
+The first inventory batch upgrades the warehouse in the same transaction as
+the feed writes. Existing two-feed warehouses still support the original
+commands. Each inventory row identifies a SKU and calendar date. Replays with
+the same counts are harmless. A different count or reorder point for the same
+SKU and date rejects the batch.
+
+The fixture contains four observations across three SKUs. Taking the latest
+date separately for each SKU gives five units on hand and three exceptions.
+SKU-A is out of stock, SKU-B is below its reorder point and ordered SKU-C
+has no inventory observation. SKU-D is exactly at its reorder point and
+has no exception. The dashboard displays missing quantities as unavailable.
+Gross order value remains $42.00. Inventory snapshots record physical counts.
+Ingesting an order never decrements a reported count.

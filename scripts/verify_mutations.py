@@ -29,6 +29,11 @@ def pipeline(label, before, after, test, witness):
                     "test_pipeline.PipelineTest." + test, witness)
 
 
+def inventory(label, before, after, test, witness):
+    return Mutation(label, "ops_pipeline/core.py", before, after,
+                    "test_inventory.InventoryTest." + test, witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -60,6 +65,42 @@ MUTATIONS = [
     Mutation("misstated dashboard KPI", "ops_pipeline/dashboard.py",
              "str(kpis[key])", "str(kpis[key] + 1)",
              "test_dashboard.DashboardTest.test_snapshot_content", "DOM_KPI"),
+    inventory("oldest stock snapshot wins", "newer.as_of > i.as_of", "newer.as_of < i.as_of",
+              "test_out_of_order_snapshots_across_batches", "LATEST_DATE"),
+    inventory("flag threshold equality as low", "elif on_hand < reorder_point:", "elif on_hand <= reorder_point:",
+              "test_threshold_equality_and_zero_precedence", "STOCK_BOUNDARY"),
+    inventory("lose zero stock priority", "if on_hand == 0:", "if on_hand < 0:",
+              "test_threshold_equality_and_zero_precedence", "STOCK_BOUNDARY"),
+    inventory("repeat missing alert for each order", "SELECT DISTINCT o.sku, NULL, NULL, NULL",
+              "SELECT o.sku, NULL, NULL, NULL", "test_price_only_skus_and_duplicate_order_skus", "SKU_UNIVERSE"),
+    inventory("accept change to stored inventory", "elif existing != values:",
+              "elif not isinstance(key, tuple) and existing != values:",
+              "test_conflicting_existing_inventory_rolls_back_all_feeds", "IMMUTABLE_SNAPSHOT"),
+    inventory("retain partially applied inventory batch", "_merge(conn, inventory_rows,",
+              "conn.commit()\n            _merge(conn, inventory_rows,", "test_conflicting_existing_inventory_rolls_back_all_feeds",
+              "ATOMIC_THREE_FEEDS"),
+    inventory("retain failed schema migration", 'conn.execute("PRAGMA user_version=2")',
+              'conn.execute("PRAGMA user_version=2")\n            conn.commit()', "test_failed_migration_rolls_back_ddl_and_facts", "V1_MIGRATION_ATOMIC"),
+    inventory("coerce absent stock to zero", "SELECT DISTINCT o.sku, NULL, NULL, NULL",
+              "SELECT DISTINCT o.sku, NULL, 0, 0", "test_missing_stock_is_unknown", "MISSING_EVIDENCE"),
+    inventory("use binary float for stock totals", "units += on_hand", "units += int(float(on_hand))",
+              "test_stock_sum_is_exact_beyond_sqlite_integer", "STOCK_TOTAL"),
+    inventory("trust an earlier header observation for unchanged metadata", "def _identify(path):",
+              "def _identify(path):\n"
+              "    s = path.stat()\n"
+              "    return _previous_header(path, s.st_dev, s.st_ino, s.st_size, s.st_ctime_ns)\n\n"
+              "from functools import lru_cache\n"
+              "@lru_cache(maxsize=32)\n"
+              "def _previous_header(path, *identity):",
+              "test_read_rechecks_unchanged_file_identity", "FRESH_HEADER_REQUIRED"),
+    inventory("ignore a lone WAL sidecar", 'if suffix in ("-wal", "-shm"):',
+              'if suffix == "-shm":', "test_orphan_wal_blocks_open", "SIDECAR_BEFORE_SQLITE"),
+    inventory("ignore a lone SHM sidecar", 'if suffix in ("-wal", "-shm"):',
+              'if suffix == "-wal":', "test_orphan_shm_blocks_open", "SIDECAR_BEFORE_SQLITE"),
+    Mutation("show zero on hand as unknown", "ops_pipeline/dashboard.py",
+             'shown = "Unavailable" if value is None else html.escape(str(value))',
+             'shown = "Unavailable" if not value else html.escape(str(value))',
+             "test_stock_dashboard.StockDashboardTest.test_inventory_snapshot", "INVENTORY_DOM_EVIDENCE"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous
