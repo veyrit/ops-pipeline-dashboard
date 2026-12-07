@@ -141,3 +141,20 @@ per-machine checkpoint receipts out of Git.
 Exercise malformed source bytes, correctly hashed invalid input, immutable-ID
 conflicts and corrected retries through the normal CLI. Check warehouse facts
 and receipts on failure. Preserve valid business anomalies as report evidence.
+
+## Release-candidate evidence
+
+Generate the tracked architecture SVG from its Python source. Rebuild and
+install the pure wheel through the offline package gate. Capture both
+1000 × 750 PNGs from the actual exported HTML in temporary headless browser
+profiles. Keep the wheel, browser images, generated dashboards, manifest
+and checksum list together in the untracked candidate directory. Record its
+manifest SHA-256 in the engineering receipt. Review the complete source
+and SVG diffs as text. Verify generated binaries by decoding or inspecting
+them locally and comparing their recorded digests.
+
+Check published benchmark numbers against their original host receipt. Keep
+the four phase names, millisecond units, workload size, trial count and
+measured source commit alongside the numbers. A local release candidate
+precedes the hosted CI, snapshot publication, clean-room and tagged release
+gates.

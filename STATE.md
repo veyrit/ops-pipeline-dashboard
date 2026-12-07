@@ -21,8 +21,15 @@ with parent `7cc099e471ebb0d915d518ff6cb35c263c1365ca`. The operator
 reported 84 tests, 52 mutation kills and the interactive dashboard checkpoint
 PASS. Both the saved and served HTML support alert filtering and drill-down.
 
-The Step 6 candidate adds tests for rejected feeds and a benchmark that
-compares each measured run with independently calculated results.
+Huawei Step 6 completed at `43326e7e6484a63c508e399a78b5737198200166`
+with parent `010379b2f41b593081061a10649d5e04904f7057`. The operator
+reported 100 tests, 64 mutation kills and agy CLEAR on eight complete path
+diffs across four packets. Three fresh trials each used 111,000 source
+records. The observed median milliseconds were 1132.596 for first import,
+598.160 for replay, 326.722 for report and 317.902 for snapshot.
+
+The Step 7 candidate adds a technical case study, source-generated
+architecture SVG and a verified local package of before/after evidence.
 
 ## Verified
 
@@ -40,8 +47,13 @@ and the wheel digest. The operator reported the Step 5 receipt at
 `.git/flagship3-step5/7cc099e471ebb0d915d518ff6cb35c263c1365ca/receipt.json`.
 Step 6 verifies that evidence before it stages the changes. A passing Step 6
 records its observations in `.git/flagship3-step6/<step5-commit>/receipt.json`.
-The receipt identifies the attempt containing `benchmark.log`, which holds
-the input and output hashes, environment and individual timing samples.
+The reported Step 6 benchmark is in
+`.git/flagship3-step6/010379b2f41b593081061a10649d5e04904f7057/attempt-vv1of2o9/benchmark.log`.
+The Step 7 harness checks that the receipt-selected log, its bound hash,
+each median and the four figures in the case study agree. A passing run
+retains the wheel, screenshots and snapshots under its attempt directory
+and binds their manifest digest to
+`.git/flagship3-step7/<step6-commit>/receipt.json`.
 Batch receipts in SQLite describe ingestions. Git step receipts describe
 engineering checkpoints.
 Hosted Actions, the Lenovo run and release publication have separate gates.
@@ -73,9 +85,9 @@ until the underlying discrepancy is resolved outside this slice.
 
 ## Exact next atomic step
 
-After Step 6 passes on Huawei, prepare the release wheel, case-study README,
-source-generated architecture SVG and dashboard visuals. Use measured
-Huawei data from the accepted receipt and identify the workload and host.
+After Step 7 passes on Huawei, proceed to authorized GitHub publication,
+hosted CI and a hosted static snapshot. Verify the public destination,
+commit and snapshot data vintage as part of that gate.
 The planned 12 steps are:
 
 1. Orders + prices → SQLite → reconciliation → local dashboard checkpoint.

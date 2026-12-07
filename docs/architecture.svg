@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="769" viewBox="0 0 560 769"
+     role="img" aria-labelledby="diagram-title diagram-description">
+  <title id="diagram-title">Four-feed operations pipeline and analytical dashboard</title>
+  <desc id="diagram-description">The batch runner checks four feed hashes against a manifest.
+  A new batch commits the facts and its receipt together in SQLite. A read-only report
+  feeds an HTML, SVG and JSON snapshot or a viewer on 127.0.0.1.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" markerWidth="11" markerHeight="11"
+      refX="9" refY="5" markerUnits="userSpaceOnUse" orient="auto">
+    <path d="M1 1L9 5L1 9Z" fill="#4c665c"/>
+  </marker></defs>
+  <rect width="560" height="769" rx="13" fill="#f2f5f2"/>
+  <path id="edge-feeds-batch" data-from="feeds" data-to="batch" d="M142 157V190" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <path id="edge-manifest-batch" data-from="manifest" data-to="batch" d="M418 157V190" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <path id="edge-batch-warehouse" data-from="batch" data-to="warehouse" d="M280 297V330" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <path id="edge-warehouse-report" data-from="warehouse" data-to="report" d="M280 437V470" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <path id="edge-report-snapshot" data-from="report" data-to="snapshot" d="M142 577V610" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <path id="edge-report-viewer" data-from="report" data-to="viewer" d="M418 577V610" fill="none" stroke="#4c665c" stroke-width="2.75" marker-end="url(#arrow)"/>
+  <g id="node-feeds" data-node="feeds" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="16" y="16" width="252" height="141" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="32" y="50" font-size="25" font-weight="700" fill="#182f28">Four source feeds</text>
+    <text x="32" y="80" font-size="20" fill="#334b41">Orders, inventory</text>
+    <text x="32" y="105" font-size="20" fill="#334b41">and returns as CSV</text>
+    <text x="32" y="130" font-size="20" fill="#334b41">Prices as JSON</text>
+  </g>
+  <g id="node-manifest" data-node="manifest" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="292" y="16" width="252" height="141" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="308" y="50" font-size="25" font-weight="700" fill="#182f28">Batch manifest</text>
+    <text x="308" y="80" font-size="20" fill="#334b41">Batch ID and expected</text>
+    <text x="308" y="105" font-size="20" fill="#334b41">SHA-256 hash for</text>
+    <text x="308" y="130" font-size="20" fill="#334b41">each feed</text>
+  </g>
+  <g id="node-batch" data-node="batch" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="50" y="192" width="460" height="105" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="66" y="226" font-size="25" font-weight="700" fill="#182f28">Batch runner</text>
+    <text x="66" y="256" font-size="20" fill="#334b41">run-batch once or schedule 1–60 ticks</text>
+    <text x="66" y="281" font-size="20" fill="#334b41">Verify the captured bytes against each hash.</text>
+  </g>
+  <g id="node-warehouse" data-node="warehouse" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="50" y="332" width="460" height="105" rx="9" fill="#175542" stroke="#175542" stroke-width="1.5"/>
+    <text x="66" y="366" font-size="25" font-weight="700" fill="#ffffff">SQLite warehouse</text>
+    <text x="66" y="396" font-size="20" fill="#eff8f2">One transaction commits facts and receipt.</text>
+    <text x="66" y="421" font-size="20" fill="#eff8f2">Same ID and hashes return that receipt.</text>
+  </g>
+  <g id="node-report" data-node="report" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="50" y="472" width="460" height="105" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="66" y="506" font-size="25" font-weight="700" fill="#182f28">Read-only report</text>
+    <text x="66" y="536" font-size="20" fill="#334b41">One read transaction reconciles order prices,</text>
+    <text x="66" y="561" font-size="20" fill="#334b41">inventory and returns.</text>
+  </g>
+  <g id="node-snapshot" data-node="snapshot" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="16" y="612" width="252" height="141" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="32" y="646" font-size="25" font-weight="700" fill="#182f28">Static snapshot</text>
+    <text x="32" y="676" font-size="20" fill="#334b41">HTML dashboard</text>
+    <text x="32" y="701" font-size="20" fill="#334b41">SVG chart</text>
+    <text x="32" y="726" font-size="20" fill="#334b41">JSON report</text>
+  </g>
+  <g id="node-viewer" data-node="viewer" font-family="Arial, Liberation Sans, sans-serif">
+    <rect x="292" y="612" width="252" height="141" rx="9" fill="#ffffff" stroke="#8ea69a" stroke-width="1.5"/>
+    <text x="308" y="646" font-size="25" font-weight="700" fill="#182f28">Loopback viewer</text>
+    <text x="308" y="676" font-size="20" fill="#334b41">127.0.0.1</text>
+    <text x="308" y="701" font-size="20" fill="#334b41">Reads committed data</text>
+    <text x="308" y="726" font-size="20" fill="#334b41">on each page request.</text>
+  </g>
+</svg>

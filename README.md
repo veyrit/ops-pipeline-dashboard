@@ -1,9 +1,89 @@
-# Operations pipeline and dashboard
+# Operations pipeline and live analytical dashboard
 
-Reconcile order prices, inventory counts and returns across four synthetic
-feeds. Each ingestion commits the supplied feeds together. Query gross and
-net order value, stock exceptions and unresolved returns through a local
-dashboard or an offline snapshot.
+A return can arrive before its order, an ordered SKU can have no stock count,
+and a sale can disagree with its catalog price. This pipeline ingests four
+synthetic operational feeds into SQLite. An analyst can see which orders and
+SKUs need attention and expand each alert to inspect the figures behind it.
+The local dashboard reads committed data on each request. Its static export
+can be opened directly from disk.
+
+## Case study — When the missing records arrive
+
+The first batch contains three orders and five return records. One return
+names order O-404, which has yet to arrive. The dashboard flags it and
+withholds its value from recognized returns. It also flags the missing
+catalog price for SKU-C and three stock exceptions.
+
+The follow-up adds the two-unit O-404 order at $10 per unit, the $6 catalog
+price for SKU-C and new stock observations for SKUs A, B and C. One pending
+return now qualifies for a $10 deduction. O-002 still disagrees with its
+catalog price. O-003 still has two returned units against one ordered.
+
+| Evidence | First batch | After follow-up |
+| --- | ---: | ---: |
+| Orders / ordered units | 3 / 5 | 4 / 7 |
+| Gross order value | $42.00 | $62.00 |
+| Recognized return units / value | 3 / $26.00 | 4 / $36.00 |
+| Net units / net order value | 2 / $16.00 | 3 / $26.00 |
+| Units on hand in the latest snapshots | 5 | 13 |
+| Price / inventory / return alerts | 2 / 3 / 2 | 1 / 0 / 1 |
+
+Both sets of figures use recorded order prices in integer USD cents. Returns
+are reconciled quantities. Cash settlement, tax and physical restocking
+require separate data.
+
+## Architecture
+
+![Four local feeds and their manifest pass through the batch runner to SQLite. The read-only report supplies the snapshot and the loopback viewer.](docs/architecture.svg)
+
+A manifest pins the exact bytes of all four feeds. One write transaction
+checks immutable keys and records the receipt alongside the accepted facts.
+An identical replay returns the original receipt. One read transaction
+supplies each report. Its HTML, JSON and SVG all describe that snapshot.
+
+## Measured on Huawei
+
+At commit `43326e7e6484a63c508e399a78b5737198200166`, the Huawei
+openSUSE Tumbleweed checkpoint completed three trials with CPython 3.13.
+Each trial used a fresh warehouse and 111,000 synthetic source records,
+including 100,000 orders. The four commands ran in separate local processes.
+
+| Phase | Median elapsed time (ms) |
+| --- | ---: |
+| First four-feed batch | 1132.596 |
+| Identical batch replay | 598.160 |
+| Read-only JSON report | 326.722 |
+| Static HTML, SVG and JSON export | 317.902 |
+
+Each phase includes CLI startup. Input generation and independent checks run
+outside the timers. The operating system managed its ordinary file cache.
+The fixture, expected totals and benchmark command are described below.
+
+## Reproduce the release candidate
+
+Use CPython 3.13 and the local Firefox command on Linux to build the candidate.
+Run from the repository root:
+
+```sh
+python3.13 -I -B scripts/architecture.py --check
+python3.13 -I -B scripts/release_candidate.py --out dist/candidate
+python3.13 -I -B scripts/release_candidate.py --verify dist/candidate
+```
+
+The output includes the installable `1.0.0` pure-Python wheel, architecture
+SVG, both offline dashboards, and the 1000 × 750 screenshots `before.png` and
+`after.png`. Open `before/index.html` and `after/index.html` inside the output
+directory to explore the same evidence as the two captures. The screenshot
+command uses temporary browser profiles. Fonts and browser builds can affect
+PNG bytes. The manifest records each capture's identity.
+
+The Step 7 harness prints its own candidate directory and manifest SHA-256.
+To check an existing copy against an independently retained digest, add
+`--manifest-sha256` and that digest to the verification command. The
+checksum list also supports `sha256sum --check SHA256SUMS` from inside the
+candidate directory.
+
+## Run the pipeline
 
 Use CPython 3.13 with SQLite and the standard venv/pip components. The runtime
 and offline tests use the standard library. From the root of this repository:

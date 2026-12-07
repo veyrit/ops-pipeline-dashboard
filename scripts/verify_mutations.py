@@ -55,6 +55,10 @@ def malformed(label, before, after, witness):
                     "test_feed_failures.FeedFailureTest.test_correctly_hashed_bad_records_on_first_creation", witness)
 
 
+def candidate(label, file, before, after, test, witness):
+    return Mutation(label, "scripts/" + file + ".py", before, after, "test_release_candidate." + test, witness)
+
+
 MUTATIONS = [
     pipeline("unweighted revenue", "gross += quantity * observed", "gross += observed",
              "test_gross_and_units", "WEIGHTED_GROSS"),
@@ -224,6 +228,36 @@ MUTATIONS = [
     bench("label initial ingestion time as replay", "benchmark", 'for phase in ("run_batch", "replay"):',
           'for phase in ("replay", "run_batch"):', "test_clock_brackets_command_and_preserves_phase_assignment",
           "PHASE_ASSIGNMENT"),
+    candidate("ignore a corrupt PNG chunk CRC", "capture_dashboard", "if actual_crc != expected_crc:",
+              "if False:", "ImageTest.test_invalid_crc_and_uniform_frame_are_rejected", "REJECT_BAD_PNG_CRC"),
+    candidate("accept blank screenshot evidence", "capture_dashboard", "if not varied:", "if False:",
+              "ImageTest.test_invalid_crc_and_uniform_frame_are_rejected", "REJECT_BLANK_FRAME"),
+    candidate("publish an identical visible screenshot for both states", "capture_dashboard",
+              "if first_pixels == second_pixels:", "if False:",
+              "ImageTest.test_same_visible_pixels_cannot_be_published_as_two_distinct_states", "DISTINCT_VISIBLE_FRAMES"),
+    candidate("omit the loopback viewer from directed dataflow", "architecture",
+              '("report", "snapshot", 142), ("report", "viewer", 418),', '("report", "snapshot", 142),',
+              "DiagramTest.test_diagram_source_and_directed_dependencies", "FLOW_TOPOLOGY"),
+    candidate("accept an independently pinned manifest mismatch", "release_candidate",
+              'digest(files["manifest.json"]) == expected_manifest_sha256', "True",
+              "CandidateTest.test_idempotent_build_leaves_verified_bytes_and_links_intact", "OPERATOR_PIN"),
+    candidate("ignore extra bundle members", "release_candidate", "set(os.listdir(fd)) == expected",
+              "expected.issubset(os.listdir(fd))", "CandidateTest.test_modified_directory_is_preserved_on_build_and_verify_failure",
+              "EXACT_OUTPUT_INVENTORY"),
+    candidate("accept a rehashed modified diagram", "release_candidate", "files[DIAGRAM] == fixed_sources()",
+              "bool(fixed_sources())", "CandidateTest.test_update_of_both_hash_lists_cannot_substitute_current_source",
+              "CANONICAL_DIAGRAM"),
+    candidate("accept a coordinated change in stored report claims", "release_candidate", "digest(files[name]) == expected",
+              "bool(files[name])", "CandidateTest.test_rehashed_public_report_claim_is_rejected", "PUBLIC_REPORT_CLAIMS"),
+    candidate("forget to bind regenerated wheel to current sources", "release_candidate", "files[WHEEL] == built.read_bytes()",
+              "bool(built.read_bytes())", "CandidateTest.test_package_source_drift_cannot_validate_original_wheel",
+              "SOURCE_WHEEL_BINDING"),
+    candidate("verify unchanged release facts after their fixture bytes change", "release_candidate",
+              "digest(path.read_bytes()) == expected", "bool(path.read_bytes())",
+              "CandidateTest.test_identical_facts_with_other_source_bytes_cannot_verify", "FIXTURE_BYTE_BINDING"),
+    candidate("permit aliased candidate members", "release_candidate", "opened.st_nlink == 1",
+              "opened.st_nlink >= 1", "CandidateTest.test_hardlinked_member_keeps_original_but_refuses_verification",
+              "NO_HARDLINKS"),
 ]
 
 # Separate interpreter per control and fault. Disable bytecode reads from previous
@@ -282,6 +316,15 @@ def main():
                 (copy / "scripts").mkdir()
                 for name in ("benchmark.py", "workload.py"):
                     shutil.copyfile(ROOT / "scripts" / name, copy / "scripts" / name)
+            if mutation.test.startswith("test_release_candidate."):
+                (copy / "scripts").mkdir()
+                for name in ("architecture.py", "benchmark.py", "build_wheel.py", "capture_dashboard.py",
+                             "release_candidate.py", "workload.py"):
+                    shutil.copyfile(ROOT / "scripts" / name, copy / "scripts" / name)
+                for name in ("LICENSE", "pyproject.toml"):
+                    shutil.copyfile(ROOT / name, copy / name)
+                (copy / "docs").mkdir()
+                shutil.copyfile(ROOT / "docs/architecture.svg", copy / "docs/architecture.svg")
             source = copy / mutation.file
             original = source.read_bytes()
             old, new = mutation.before.encode(), mutation.after.encode()

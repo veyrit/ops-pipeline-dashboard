@@ -1,0 +1,4 @@
+sku,as_of,on_hand,reorder_point
+SKU-A,2026-12-03,3,2
+SKU-B,2026-12-03,3,3
+SKU-C,2026-12-03,4,2
